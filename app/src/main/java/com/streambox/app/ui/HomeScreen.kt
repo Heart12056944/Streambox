@@ -1,0 +1,219 @@
+package com.streambox.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import com.streambox.app.data.AccountInfo
+import com.streambox.app.data.Repo
+import com.streambox.app.data.fmtDate
+
+@Composable
+fun HomeScreen(
+    pid: String,
+    onBack: () -> Unit,
+    onProfiles: () -> Unit,
+    onSettings: () -> Unit,
+    onSection: (String) -> Unit, // live / movie / series
+    onDownloads: () -> Unit,
+    onReplay: () -> Unit,
+) {
+    val profile = Repo.profile(pid)
+    if (profile == null) {
+        LaunchedEffect(Unit) { onProfiles() }
+        return
+    }
+    var refresh by remember { mutableIntStateOf(0) }
+    val client = remember(profile, refresh) { Repo.client(profile) }
+
+    val account = rememberLoader(client) { client.account() }
+    val posters by produceState(emptyList<String>(), client) {
+        value = runCatching {
+            client.vodStreams().sortedByDescending { it.added }.mapNotNull { it.icon }.take(21)
+        }.getOrDefault(emptyList())
+    }
+    val covers by produceState(emptyList<String>(), client) {
+        value = runCatching {
+            client.series().sortedByDescending { it.lastModified }.mapNotNull { it.cover }.take(21)
+        }.getOrDefault(emptyList())
+    }
+    var menuOpen by remember { mutableStateOf(false) }
+    var showAccount by remember { mutableStateOf(false) }
+
+    val subtitle = when (val s = account.state) {
+        Load.Loading -> "Connecting…"
+        is Load.Err -> "Offline — ${s.message}"
+        is Load.Ok -> s.value.expDate?.let { "Expires: ${fmtDate(it)}" } ?: "No expiry date"
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        AppBar(
+            title = null,
+            onBack = onBack,
+            titleContent = {
+                Box(
+                    Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)).background(Color(0xFF2A1416)),
+                    contentAlignment = Alignment.Center,
+                ) { Icon(Icons.Filled.LiveTv, null, tint = Pal.Red, modifier = Modifier.size(26.dp)) }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(profile.name, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(subtitle, color = Pal.Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            },
+            actions = {
+                IconButton(onClick = onProfiles) { Icon(Icons.Filled.People, "Profiles", tint = Color.White) }
+                IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Settings", tint = Color.White) }
+                Box {
+                    IconButton(onClick = { menuOpen = true }) { Icon(Icons.Filled.MoreVert, "More", tint = Color.White) }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        DropdownMenuItem(text = { Text("Refresh channels & movies") }, onClick = {
+                            menuOpen = false
+                            Repo.clearCaches()
+                            refresh++
+                        })
+                        DropdownMenuItem(text = { Text("Account info") }, onClick = {
+                            menuOpen = false
+                            showAccount = true
+                        })
+                    }
+                }
+            },
+        )
+
+        Column(
+            Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            HomeTile("LIVE TV", Modifier.weight(1f), { onSection("live") }) { LiveBackdrop() }
+            HomeTile("MOVIES", Modifier.weight(1f), { onSection("movie") }) { PosterCollage(posters, 0.5f) }
+            HomeTile("SERIES", Modifier.weight(1f), { onSection("series") }) { PosterCollage(covers, 0.72f) }
+
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                BigButton("Downloads", Icons.Filled.Download, Pal.Red, Modifier.weight(1f), onDownloads)
+                BigButton("Replay", Icons.Filled.Replay, Pal.Slate, Modifier.weight(1f), onReplay)
+            }
+        }
+    }
+
+    if (showAccount) {
+        AlertDialog(
+            onDismissRequest = { showAccount = false },
+            confirmButton = { TextButton(onClick = { showAccount = false }) { Text("Close") } },
+            title = { Text(profile.name) },
+            text = { AccountDetails(account.value) },
+        )
+    }
+}
+
+@Composable
+private fun AccountDetails(a: AccountInfo?) {
+    if (a == null) { Text("Account details aren't available right now."); return }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Status: ${a.status ?: "Unknown"}")
+        Text("Expires: ${a.expDate?.let { fmtDate(it) } ?: "Never"}")
+        a.createdAt?.let { Text("Created: ${fmtDate(it)}") }
+        Text("Connections: ${a.activeConnections ?: "?"} of ${a.maxConnections ?: "?"} in use")
+        if (a.isTrial) Text("Trial account")
+    }
+}
+
+@Composable
+private fun HomeTile(label: String, modifier: Modifier, onClick: () -> Unit, backdrop: @Composable BoxScope.() -> Unit) {
+    FocusCard(onClick, modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = Color(0xFF111111)) {
+        backdrop()
+        Text(
+            label,
+            modifier = Modifier.align(Alignment.Center),
+            style = TextStyle(
+                color = Color.White,
+                fontSize = 40.sp,
+                fontWeight = FontWeight.Black,
+                letterSpacing = 6.sp,
+                shadow = Shadow(Color(0xCCFF1744), Offset.Zero, 28f),
+            ),
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.LiveBackdrop() {
+    Box(
+        Modifier.matchParentSize().background(
+            Brush.linearGradient(listOf(Color(0xFF3B0E14), Color(0xFF1B0C2C), Color(0xFF0C1824)))
+        )
+    )
+    Icon(
+        Icons.Filled.LiveTv, null,
+        tint = Color.White.copy(alpha = 0.08f),
+        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp).size(150.dp),
+    )
+    Row(
+        Modifier.align(Alignment.TopStart).padding(14.dp)
+            .clip(RoundedCornerShape(50)).background(Color(0x66000000))
+            .padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(Pal.Red))
+        Spacer(Modifier.width(6.dp))
+        Text("LIVE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+/** 3 × 7 grid of the newest posters, dimmed so the label reads, like the Movies tile in the screenshot. */
+@Composable
+private fun BoxScope.PosterCollage(urls: List<String>, dim: Float) {
+    if (urls.isEmpty()) {
+        Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color(0xFF1E1E1E), Color(0xFF0E0E0E)))))
+        return
+    }
+    Column(Modifier.matchParentSize()) {
+        repeat(3) { r ->
+            Row(Modifier.weight(1f).fillMaxWidth()) {
+                repeat(7) { c ->
+                    val u = urls.getOrNull((r * 7 + c) % urls.size)
+                    AsyncImage(
+                        model = u,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                    )
+                }
+            }
+        }
+    }
+    Box(Modifier.matchParentSize().background(Color.Black.copy(alpha = dim)))
+}
+
+@Composable
+private fun BigButton(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, color: Color, modifier: Modifier, onClick: () -> Unit) {
+    FocusCard(onClick, modifier.height(64.dp), shape = RoundedCornerShape(16.dp), color = color) {
+        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, tint = Color.White)
+            Spacer(Modifier.width(12.dp))
+            Text(label, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}

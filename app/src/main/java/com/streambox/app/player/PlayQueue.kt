@@ -1,0 +1,33 @@
+package com.streambox.app.player
+
+import android.content.Context
+import android.content.Intent
+
+/** One thing the player can play. */
+data class PlayItem(
+    val kind: String,          // live, movie, episode, replay, local
+    val id: String,
+    val name: String,
+    val icon: String?,
+    val url: String,
+    val favType: String? = null, // "live" / "movie" when it can be favourited from the player
+    val subtitle: String? = null,
+)
+
+/**
+ * The list being played, held in memory. Channel lists can hold thousands of entries,
+ * which is too much to send through an Intent.
+ */
+object PlayQueue {
+    var pid: String = ""
+    var items: List<PlayItem> = emptyList()
+    var index: Int = 0
+}
+
+fun Context.play(pid: String, items: List<PlayItem>, index: Int) {
+    if (items.isEmpty()) return
+    PlayQueue.pid = pid
+    PlayQueue.items = items
+    PlayQueue.index = index.coerceIn(0, items.lastIndex)
+    startActivity(Intent(this, PlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+}

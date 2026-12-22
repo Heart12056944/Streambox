@@ -1,0 +1,399 @@
+package com.streambox.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.GridView
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.streambox.app.data.Category
+import com.streambox.app.data.LiveStream
+import com.streambox.app.data.Repo
+import com.streambox.app.data.XtreamClient
+import com.streambox.app.data.fmtTime
+import com.streambox.app.data.nowSec
+import com.streambox.app.player.PlayItem
+import com.streambox.app.player.play
+
+const val CAT_ALL = "all"
+const val CAT_FAV = "fav"
+const val CAT_RECENT = "recent"
+
+// ---------- Category list (Live TV Categories 4922) ----------
+
+@Composable
+fun CategoriesScreen(pid: String, type: String, onBack: () -> Unit, onOpen: (String) -> Unit) {
+    val client = remember(pid) { Repo.client(pid) } ?: return
+    val loader = rememberLoader(pid, type) {
+        when (type) {
+            "live" -> client.liveCategories() to client.liveStreams().size
+            "movie" -> client.vodCategories() to client.vodStreams().size
+            else -> client.seriesCategories() to client.series().size
+        }
+    }
+    val favs by Repo.prefs.favoritesFlow(pid, type).collectAsState(initial = emptySet())
+    val label = when (type) { "live" -> "Live TV Categories"; "movie" -> "Movie Categories"; else -> "Series Categories" }
+    val count = loader.value?.second
+
+    Column(Modifier.fillMaxSize()) {
+        AppBar(if (count != null) "$label $count" else label, onBack) {
+            IconButton(onClick = { onOpen(CAT_FAV) }) {
+                Icon(Icons.Filled.FavoriteBorder, "Favourites", tint = Color.White)
+            }
+        }
+        LoaderBody(loader) { (cats, _) ->
+            LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
+                item { CategoryRow("All") { onOpen(CAT_ALL) } }
+                item { CategoryRow("⭐  Favorites (${favs.size})") { onOpen(CAT_FAV) } }
+                if (type != "series") item { CategoryRow("🕘  Recently watched") { onOpen(CAT_RECENT) } }
+                items(cats, key = { it.id }) { c -> CategoryRow(c.name) { onOpen(c.id) } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryRow(text: String, onClick: () -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    Text(
+        text,
+        color = Color.White,
+        fontSize = 21.sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (focused) Pal.CardFocused else Color.Transparent)
+            .clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
+            .padding(horizontal = 24.dp, vertical = 20.dp),
+    )
+}
+
+// ---------- Shared toolbar state for list screens ----------
+
+private class BrowseState {
+    var query by mutableStateOf("")
+    var searching by mutableStateOf(false)
+    var favOnly by mutableStateOf(false)
+    var grid by mutableStateOf(false)
+    var sort by mutableStateOf(SortMode.DEFAULT)
+}
+
+@Composable
+private fun BrowseBar(title: String, s: BrowseState, onBack: () -> Unit) {
+    BackHandler(enabled = s.searching) { s.searching = false; s.query = "" }
+    val searchTitle: (@Composable RowScope.() -> Unit)? =
+        if (s.searching) { { SearchField(s.query) { s.query = it } } } else null
+    AppBar(
+        title = title,
+        onBack = { if (s.searching) { s.searching = false; s.query = "" } else onBack() },
+        titleContent = searchTitle,
+    ) {
+        if (s.searching) {
+            IconButton(onClick = { if (s.query.isEmpty()) s.searching = false else s.query = "" }) {
+                Icon(Icons.Filled.Close, "Clear search", tint = Color.White)
+            }
+        } else {
+            IconButton(onClick = { s.searching = true }) { Icon(Icons.Filled.Search, "Search", tint = Color.White) }
+        }
+        IconButton(onClick = { s.favOnly = !s.favOnly }) {
+            Icon(
+                if (s.favOnly) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                "Only favourites", tint = Pal.Pink,
+            )
+        }
+        SortButton(s.sort) { s.sort = it }
+        IconButton(onClick = { s.grid = !s.grid }) {
+            Icon(if (s.grid) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView, "Change layout", tint = Color.White)
+        }
+    }
+}
+
+private fun categoryTitle(catId: String, cats: List<Category>, total: Int) = when (catId) {
+    CAT_ALL -> "All $total"
+    CAT_FAV -> "Favorites"
+    CAT_RECENT -> "Recently watched"
+    else -> cats.firstOrNull { it.id == catId }?.name ?: "Channels"
+}
+
+// ---------- Live channels with EPG ----------
+
+@Composable
+fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
+    val client = remember(pid) { Repo.client(pid) } ?: return
+    val ctx = LocalContext.current
+    val loader = rememberLoader(pid, catId) { client.liveStreams() to client.liveCategories() }
+    val favs by Repo.prefs.favoritesFlow(pid, "live").collectAsState(initial = emptySet())
+    val s = remember { BrowseState() }
+
+    val data = loader.value
+    val title = data?.let { categoryTitle(catId, it.second, it.first.size) } ?: "Channels"
+
+    val shown = remember(data, catId, favs, s.query, s.sort, s.favOnly) {
+        val streams = data?.first ?: return@remember emptyList<LiveStream>()
+        var list = when (catId) {
+            CAT_ALL -> streams
+            CAT_FAV -> streams.filter { it.id in favs }
+            CAT_RECENT -> {
+                val byId = streams.associateBy { it.id }
+                Repo.prefs.recents(pid).filter { it.type == "live" }.mapNotNull { byId[it.id] }
+            }
+            else -> streams.filter { it.categoryId == catId }
+        }
+        if (s.favOnly) list = list.filter { it.id in favs }
+        if (s.query.isNotBlank()) list = list.filter { it.name.contains(s.query.trim(), ignoreCase = true) }
+        list.applySort(s.sort, { it.name }, { it.added })
+    }
+
+    fun playAt(i: Int) {
+        val fmt = Repo.prefs.liveFormat
+        ctx.play(pid, shown.map {
+            PlayItem("live", it.id, it.name, it.icon, client.liveUrl(it.id, fmt), favType = "live")
+        }, i)
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        BrowseBar(title, s, onBack)
+        LoaderBody(loader) {
+            when {
+                shown.isEmpty() -> MessageView(
+                    Icons.Filled.Tv,
+                    if (s.query.isNotBlank()) "No channels match \"${s.query}\"" else "Nothing here yet",
+                    if (catId == CAT_FAV && s.query.isBlank()) "Long-press a channel to add it to favourites." else null,
+                )
+                s.grid -> LazyVerticalGrid(
+                    columns = GridCells.Adaptive(160.dp),
+                    contentPadding = PaddingValues(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
+                        ChannelTile(ch, client, ch.id in favs, { playAt(i) }) { Repo.prefs.toggleFavorite(pid, "live", ch.id) }
+                    }
+                }
+                else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                    itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
+                        ChannelRow(ch, client, ch.id in favs, { playAt(i) }) { Repo.prefs.toggleFavorite(pid, "live", ch.id) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+    FocusCard(onClick, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong) {
+        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            NetImage(ch.icon, Modifier.size(width = 76.dp, height = 76.dp).clip(RoundedCornerShape(4.dp)))
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(ch.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (fav) {
+                        Spacer(Modifier.width(6.dp))
+                        Icon(Icons.Filled.Favorite, "Favourite", tint = Pal.Pink, modifier = Modifier.size(16.dp))
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
+                EpgLines(ch, client, max = 4)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelTile(ch: LiveStream, client: XtreamClient, fav: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+    FocusCard(onClick, Modifier.fillMaxWidth(), onLongClick = onLong) {
+        Column(Modifier.padding(12.dp)) {
+            Box {
+                NetImage(ch.icon, Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(6.dp)))
+                if (fav) Icon(Icons.Filled.Favorite, null, tint = Pal.Pink, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(ch.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            EpgLines(ch, client, max = 1)
+        }
+    }
+}
+
+/** "18:00 - SC" in blue for what's on now, then the next few in grey. Loads lazily as rows appear. */
+@Composable
+private fun EpgLines(ch: LiveStream, client: XtreamClient, max: Int) {
+    if (ch.epgChannelId.isNullOrBlank()) {
+        Text("No EPG info", color = Pal.Muted, fontSize = 15.sp)
+        return
+    }
+    val epg by produceState(client.cachedEpg(ch.id), ch.id) {
+        if (value == null) value = client.shortEpg(ch.id)
+    }
+    val now = nowSec()
+    val upcoming = epg?.filter { it.end > now }?.take(max)
+    when {
+        upcoming == null -> Text("…", color = Pal.Muted, fontSize = 15.sp)
+        upcoming.isEmpty() -> Text("No EPG info", color = Pal.Muted, fontSize = 15.sp)
+        else -> upcoming.forEachIndexed { i, e ->
+            Text(
+                "${fmtTime(e.start)} - ${e.title}",
+                color = if (i == 0) Pal.Blue else Pal.Muted,
+                fontSize = if (i == 0) 16.sp else 15.sp,
+                fontWeight = if (i == 0) FontWeight.Medium else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+// ---------- Movies & series ----------
+
+private data class Poster(
+    val id: String,
+    val name: String,
+    val image: String?,
+    val categoryId: String?,
+    val rating: String?,
+    val added: Long,
+)
+
+@Composable
+fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> Unit, onOpen: (String) -> Unit) {
+    val client = remember(pid) { Repo.client(pid) } ?: return
+    val loader = rememberLoader(pid, type, catId) {
+        if (type == "movie") {
+            client.vodStreams().map { Poster(it.id, it.name, it.icon, it.categoryId, it.rating, it.added) } to client.vodCategories()
+        } else {
+            client.series().map { Poster(it.id, it.name, it.cover, it.categoryId, it.rating, it.lastModified) } to client.seriesCategories()
+        }
+    }
+    val favs by Repo.prefs.favoritesFlow(pid, type).collectAsState(initial = emptySet())
+    val s = remember { BrowseState().apply { grid = true } }
+    val data = loader.value
+    val title = data?.let { categoryTitle(catId, it.second, it.first.size) } ?: if (type == "movie") "Movies" else "Series"
+
+    val shown = remember(data, catId, favs, s.query, s.sort, s.favOnly) {
+        val all = data?.first ?: return@remember emptyList<Poster>()
+        var list = when (catId) {
+            CAT_ALL -> all
+            CAT_FAV -> all.filter { it.id in favs }
+            CAT_RECENT -> {
+                val byId = all.associateBy { it.id }
+                Repo.prefs.recents(pid).filter { it.type == type }.mapNotNull { byId[it.id] }
+            }
+            else -> all.filter { it.categoryId == catId }
+        }
+        if (s.favOnly) list = list.filter { it.id in favs }
+        if (s.query.isNotBlank()) list = list.filter { it.name.contains(s.query.trim(), ignoreCase = true) }
+        list.applySort(s.sort, { it.name }, { it.added })
+    }
+
+    Column(Modifier.fillMaxSize()) {
+        BrowseBar(title, s, onBack)
+        LoaderBody(loader) {
+            when {
+                shown.isEmpty() -> MessageView(
+                    Icons.Filled.Movie,
+                    if (s.query.isNotBlank()) "Nothing matches \"${s.query}\"" else "Nothing here yet",
+                    if (catId == CAT_FAV && s.query.isBlank()) "Long-press a poster to add it to favourites." else null,
+                )
+                s.grid -> LazyVerticalGrid(
+                    columns = GridCells.Adaptive(112.dp),
+                    contentPadding = PaddingValues(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
+                        PosterTile(p, p.id in favs, { onOpen(p.id) }) { Repo.prefs.toggleFavorite(pid, type, p.id) }
+                    }
+                }
+                else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                    items(shown, key = { it.id }) { p ->
+                        PosterRow(p, p.id in favs, { onOpen(p.id) }) { Repo.prefs.toggleFavorite(pid, type, p.id) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PosterTile(p: Poster, fav: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+    FocusCard(onClick, Modifier.fillMaxWidth(), onLongClick = onLong, shape = RoundedCornerShape(10.dp), color = Color.Transparent) {
+        Column {
+            Box {
+                NetImage(
+                    p.image,
+                    Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)),
+                    fallback = Icons.Filled.Movie,
+                    contentScale = ContentScale.Crop,
+                    background = Pal.Card,
+                )
+                if (fav) Icon(Icons.Filled.Favorite, null, tint = Pal.Pink, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp))
+                RatingBadge(p.rating, Modifier.align(Alignment.BottomStart).padding(6.dp))
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(p.name, color = Color.White, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp))
+        }
+    }
+}
+
+@Composable
+private fun PosterRow(p: Poster, fav: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
+    FocusCard(onClick, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong) {
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            NetImage(p.image, Modifier.width(60.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)),
+                fallback = Icons.Filled.Movie, contentScale = ContentScale.Crop, background = Color(0xFF1A1A1A))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(p.name, color = Color.White, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                RatingBadge(p.rating, Modifier.padding(top = 4.dp))
+            }
+            if (fav) Icon(Icons.Filled.Favorite, null, tint = Pal.Pink, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+fun RatingBadge(rating: String?, modifier: Modifier = Modifier) {
+    val r = rating?.toDoubleOrNull()?.takeIf { it > 0 } ?: return
+    Row(
+        modifier.clip(RoundedCornerShape(6.dp)).background(Color(0xCC000000)).padding(horizontal = 6.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.Star, null, tint = Pal.Yellow, modifier = Modifier.size(12.dp))
+        Spacer(Modifier.width(3.dp))
+        Text(String.format("%.1f", r), color = Color.White, fontSize = 12.sp)
+    }
+}

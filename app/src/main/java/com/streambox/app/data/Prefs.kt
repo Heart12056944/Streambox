@@ -1,0 +1,160 @@
+package com.streambox.app.data
+
+import android.content.Context
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.UUID
+
+@Serializable
+data class Profile(
+    val id: String = UUID.randomUUID().toString(),
+    val name: String,
+    val serverUrl: String,
+    val username: String,
+    val password: String,
+    val isDefault: Boolean = false,
+) {
+    /** Server URL with a scheme and without a trailing slash. */
+    val base: String get() = normalizeServer(serverUrl)
+
+    /** Changes whenever anything that affects the API changes, so stale clients get dropped. */
+    val cacheKey: String get() = "$id|$serverUrl|$username|$password"
+}
+
+fun normalizeServer(raw: String): String {
+    var s = raw.trim().trimEnd('/')
+    if (s.isNotEmpty() && !s.contains("://")) s = "http://$s"
+    return s
+}
+
+@Serializable
+data class RecentItem(
+    val type: String, // "live" or "movie"
+    val id: String,
+    val name: String,
+    val icon: String? = null,
+    val ts: Long = System.currentTimeMillis(),
+)
+
+@Serializable
+data class DownloadRecord(
+    val downloadId: Long,
+    val name: String,
+    val icon: String? = null,
+)
+
+/** Everything the app keeps on the device. All of it is private to the app. */
+class Prefs(context: Context) {
+    private val sp = context.getSharedPreferences("streambox", Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
+
+    // ---------- Profiles ----------
+
+    private val _profiles = MutableStateFlow(loadProfiles())
+    val profiles: StateFlow<List<Profile>> = _profiles
+
+    private fun loadProfiles(): List<Profile> = runCatching {
+        json.decodeFromString<List<Profile>>(sp.getString("profiles", "[]") ?: "[]")
+    }.getOrDefault(emptyList())
+
+    private fun saveProfiles(list: List<Profile>) {
+        sp.edit().putString("profiles", json.encodeToString(list)).apply()
+        _profiles.value = list
+    }
+
+    fun profile(id: String): Profile? = _profiles.value.firstOrNull { it.id == id }
+    fun defaultProfile(): Profile? = _profiles.value.firstOrNull { it.isDefault }
+
+    fun upsert(p: Profile) {
+        val list = _profiles.value.toMutableList()
+        val i = list.indexOfFirst { it.id == p.id }
+        if (i >= 0) list[i] = p else list += p
+        saveProfiles(list)
+    }
+
+    fun delete(id: String) {
+        saveProfiles(_profiles.value.filterNot { it.id == id })
+        sp.edit().remove("recents_$id").apply()
+    }
+
+    /** The starred profile opens automatically on launch. Only one can be starred. */
+    fun toggleDefault(id: String) {
+        saveProfiles(_profiles.value.map { it.copy(isDefault = it.id == id && !it.isDefault) })
+    }
+
+    // ---------- Favorites (per profile, per type: live / movie / series) ----------
+
+    private val favState = MutableStateFlow<Map<String, Set<String>>>(emptyMap())
+    private fun favKey(pid: String, type: String) = "$pid|$type"
+
+    private fun ensureFav(k: String) {
+        if (!favState.value.containsKey(k)) {
+            val stored = sp.getStringSet("fav_$k", emptySet())?.toSet() ?: emptySet()
+            favState.update { it + (k to stored) }
+        }
+    }
+
+    fun favoritesFlow(pid: String, type: String): Flow<Set<String>> {
+        val k = favKey(pid, type)
+        ensureFav(k)
+        return favState.map { it[k] ?: emptySet() }
+    }
+
+    fun favorites(pid: String, type: String): Set<String> {
+        val k = favKey(pid, type)
+        ensureFav(k)
+        return favState.value[k] ?: emptySet()
+    }
+
+    fun toggleFavorite(pid: String, type: String, id: String) {
+        val k = favKey(pid, type)
+        ensureFav(k)
+        val cur = favState.value[k] ?: emptySet()
+        val next = if (id in cur) cur - id else cur + id
+        sp.edit().putStringSet("fav_$k", next).apply()
+        favState.update { it + (k to next) }
+    }
+
+    // ---------- Recently watched ----------
+
+    fun recents(pid: String): List<RecentItem> = runCatching {
+        json.decodeFromString<List<RecentItem>>(sp.getString("recents_$pid", "[]") ?: "[]")
+    }.getOrDefault(emptyList())
+
+    fun addRecent(pid: String, item: RecentItem) {
+        val list = (listOf(item) + recents(pid).filterNot { it.type == item.type && it.id == item.id }).take(60)
+        sp.edit().putString("recents_$pid", json.encodeToString(list)).apply()
+    }
+
+    // ---------- Downloads ----------
+
+    fun downloads(): List<DownloadRecord> = runCatching {
+        json.decodeFromString<List<DownloadRecord>>(sp.getString("downloads", "[]") ?: "[]")
+    }.getOrDefault(emptyList())
+
+    fun addDownload(r: DownloadRecord) {
+        sp.edit().putString("downloads", json.encodeToString(listOf(r) + downloads())).apply()
+    }
+
+    fun removeDownload(id: Long) {
+        sp.edit().putString("downloads", json.encodeToString(downloads().filterNot { it.downloadId == id })).apply()
+    }
+
+    // ---------- Settings ----------
+
+    /** "m3u8" (HLS) or "ts" (MPEG-TS) for live channels. */
+    var liveFormat: String
+        get() = sp.getString("live_format", "m3u8") ?: "m3u8"
+        set(v) = sp.edit().putString("live_format", v).apply()
+
+    var use24h: Boolean
+        get() = sp.getBoolean("use_24h", true)
+        set(v) = sp.edit().putBoolean("use_24h", v).apply()
+}

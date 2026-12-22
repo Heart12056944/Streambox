@@ -1,0 +1,140 @@
+package com.streambox.app.player
+
+import android.app.PictureInPictureParams
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import android.view.KeyEvent
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.annotation.OptIn
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.mutableStateOf
+import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.util.Consumer
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.streambox.app.data.Repo
+import com.streambox.app.data.USER_AGENT
+import com.streambox.app.ui.StreamboxTheme
+
+@OptIn(UnstableApi::class)
+class PlayerActivity : ComponentActivity() {
+
+    private lateinit var player: ExoPlayer
+    private lateinit var controller: PlayerController
+    private val inPip = mutableStateOf(false)
+
+    private val pipListener = Consumer<PictureInPictureModeChangedInfo> { info ->
+        inPip.value = info.isInPictureInPictureMode
+        // Closing the PiP window leaves the activity stopped and not in PiP: finish it.
+        if (!info.isInPictureInPictureMode && lifecycle.currentState == Lifecycle.State.CREATED) {
+            finish()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (PlayQueue.items.isEmpty()) { finish(); return } // process was restarted; nothing to play
+
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+
+        val httpFactory = OkHttpDataSource.Factory(Repo.http).setUserAgent(USER_AGENT)
+        val dataSource = DefaultDataSource.Factory(this, httpFactory) // also handles file:// for downloads
+        player = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+                    .build()
+            )
+            .build()
+
+        controller = PlayerController(player) { playing -> updatePipParams(playing) }
+        controller.loadQueue()
+        addOnPictureInPictureModeChangedListener(pipListener)
+        updatePipParams(true)
+
+        setContent {
+            StreamboxTheme {
+                PlayerScreen(
+                    c = controller,
+                    inPip = inPip.value,
+                    onBack = { finish() },
+                    onPip = { enterPip() },
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (::controller.isInitialized) controller.loadQueue()
+    }
+
+    private fun pipSupported() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun pipParams(autoEnter: Boolean): PictureInPictureParams =
+        PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setAutoEnterEnabled(autoEnter)
+                    setSeamlessResizeEnabled(true)
+                }
+            }
+            .build()
+
+    private fun updatePipParams(playing: Boolean) {
+        if (pipSupported()) runCatching { setPictureInPictureParams(pipParams(playing)) }
+    }
+
+    fun enterPip() {
+        if (pipSupported()) runCatching { enterPictureInPictureMode(pipParams(player.isPlaying)) }
+    }
+
+    /** Pressing Home while something plays drops it into a small window (Android 8–11; 12+ does it automatically). */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && ::player.isInitialized && player.isPlaying) enterPip()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (::player.isInitialized && !isInPictureInPictureMode) player.pause()
+    }
+
+    override fun onDestroy() {
+        if (::player.isInitialized) {
+            removeOnPictureInPictureModeChangedListener(pipListener)
+            player.release()
+        }
+        super.onDestroy()
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (!::controller.isInitialized) return super.onKeyDown(keyCode, event)
+        when (keyCode) {
+            KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> { controller.step(-1); return true }
+            KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> { controller.step(1); return true }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> { controller.togglePlay(); return true }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+}
