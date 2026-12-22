@@ -58,6 +58,17 @@ app/src/main/java/com/streambox/app/
 
 ## Get the APK without Android Studio
 
-Every push to `main` builds the app on GitHub. Open the repo's **Actions** tab, click the newest
-green **Build APK** run, and download **Streambox-apk** under *Artifacts* (it's a zip with `app-debug.apk` inside).
-You can also start a build by hand: Actions → Build APK → **Run workflow**.
+Every push to `main` builds the app on GitHub and publishes it as a release.
+On your phone, open this link to download the newest version:
+
+**https://github.com/Heart12056944/Streambox/releases/latest/download/Streambox.apk**
+
+Open the downloaded file to install. With the signing secrets set (below), newer builds
+install over older ones as updates and keep your profiles and favourites.
+
+### Signing secrets (one time)
+Repo **Settings → Secrets and variables → Actions → New repository secret**:
+- `SIGNING_KEYSTORE_B64` — the keystore file, base64-encoded
+- `SIGNING_PASSWORD` — its password (key alias: `streambox`)
+
+To start a build by hand: Actions → Build APK → **Run workflow**.

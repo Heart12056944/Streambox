@@ -3,27 +3,57 @@ name: Build APK
 on:
   push:
     branches: [ main ]
-  pull_request:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
 
       - uses: gradle/actions/setup-gradle@v4
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Load signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.SIGNING_KEYSTORE_B64 }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$SIGNING_PASSWORD" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/streambox.jks"
+            echo "SIGNING_STORE_FILE=$RUNNER_TEMP/streambox.jks" >> "$GITHUB_ENV"
+            echo "SIGNING_PASSWORD=$SIGNING_PASSWORD" >> "$GITHUB_ENV"
+          else
+            echo "::warning::No signing secrets set. This build uses a throwaway key, so it can't update an earlier install."
+          fi
 
-      - name: Upload APK
+      - name: Build APK
+        run: |
+          ./gradlew assembleRelease --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk Streambox.apk
+
+      - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: Streambox-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: Streambox.apk
+
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: Streambox 1.0.${{ github.run_number }}
+          body: |
+            Built from ${{ github.sha }}.
+            On your phone, download **Streambox.apk** below and open it to install or update.
+          files: Streambox.apk
+          make_latest: true

@@ -13,16 +13,32 @@ android {
         applicationId = "com.streambox.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        // GitHub sets BUILD_NUMBER so each cloud build installs as an update over the last one.
+        val build = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
+        versionCode = build
+        versionName = "1.0.$build"
+    }
+
+    // GitHub builds sign with your key from the repo's Actions secrets, so every version
+    // installs over the last one. Local builds without it fall back to the debug key.
+    val keystorePath = System.getenv("SIGNING_STORE_FILE")
+    val keystorePassword = System.getenv("SIGNING_PASSWORD")
+    val hasReleaseKey = !keystorePath.isNullOrBlank() && !keystorePassword.isNullOrBlank() && file(keystorePath).exists()
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("streambox") {
+                storeFile = file(keystorePath!!)
+                storePassword = keystorePassword
+                keyAlias = "streambox"
+                keyPassword = keystorePassword
+            }
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key so `assembleRelease` gives an installable APK.
-            // Swap in your own signing config before publishing anywhere.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName(if (hasReleaseKey) "streambox" else "debug")
         }
     }
     compileOptions {
