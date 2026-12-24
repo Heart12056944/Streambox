@@ -239,11 +239,21 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     var lastBigScreen by rememberSaveable { mutableStateOf(bigScreen) }
     if (bigScreen != lastBigScreen) { lastBigScreen = bigScreen; presetsChoice = null }
     val showPresets = presetsChoice ?: bigScreen
-    val panelOn = showPresets && !inPip && c.isLive && c.pid.isNotEmpty()
+    // Double-tap the video to fill the screen; double-tap again to go back to the split layout.
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    val panelOn = showPresets && !inPip && c.isLive && c.pid.isNotEmpty() && !fullscreen
 
     val panelWidth = if (bigScreen) 320.dp else 260.dp
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
-    Box(Modifier.fillMaxSize().padding(end = if (panelOn) panelWidth else 0.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+    // Landscape: video on top, presets underneath. Portrait: video and presets side by side.
+    val stacked = maxWidth > maxHeight
+    val videoHeight = minOf(maxWidth * 9f / 16f, maxHeight * 0.62f)
+    val videoModifier = when {
+        !panelOn -> Modifier.fillMaxSize()
+        stacked -> Modifier.align(Alignment.TopCenter).fillMaxWidth().height(videoHeight)
+        else -> Modifier.align(Alignment.CenterStart).fillMaxHeight().width(maxWidth - panelWidth)
+    }
+    Box(videoModifier) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -262,11 +272,13 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
             Box(
                 Modifier
                     .fillMaxSize()
-                    .pointerInput(c.isLive) {
+                    .pointerInput(c.isLive, showPresets, c.pid) {
                         detectTapGestures(
                             onTap = { overlay = !overlay; poke++ },
                             onDoubleTap = { off ->
-                                if (!c.isLive) {
+                                if (c.isLive && showPresets && c.pid.isNotEmpty()) {
+                                    fullscreen = !fullscreen
+                                } else if (!c.isLive) {
                                     seekBy(if (off.x > size.width / 2) 10_000 else -10_000)
                                     overlay = true
                                 }
@@ -383,7 +395,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                             BarButton(Icons.Filled.PictureInPictureAlt, "Picture in picture") { onPip() }
                             if (c.isLive && c.pid.isNotEmpty()) {
                                 BarButton(Icons.Filled.Dashboard, if (showPresets) "Hide presets" else "Show presets",
-                                    tint = if (showPresets) Pal.Red else Color.White) { presetsChoice = !showPresets; poke++ }
+                                    tint = if (showPresets) Pal.Red else Color.White) { presetsChoice = !showPresets || fullscreen; fullscreen = false; poke++ }
                             }
                             BarButton(Icons.Filled.Subtitles, "Subtitles and audio") { showTracks = true }
                         }
@@ -393,7 +405,11 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
         }
         }
         if (panelOn) {
-            PresetPanel(c, Modifier.align(Alignment.CenterEnd).width(panelWidth).fillMaxHeight())
+            PresetPanel(
+                c,
+                if (stacked) Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(maxHeight - videoHeight)
+                else Modifier.align(Alignment.CenterEnd).width(panelWidth).fillMaxHeight(),
+            )
         }
     }
 

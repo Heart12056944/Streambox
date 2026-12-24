@@ -35,7 +35,6 @@
             android:launchMode="singleTask"
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
-            android:screenOrientation="sensorLandscape"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden|navigation"
             android:theme="@style/Theme.Streambox.Player" />
 
