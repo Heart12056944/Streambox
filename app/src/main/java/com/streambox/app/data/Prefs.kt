@@ -44,6 +44,11 @@ data class RecentItem(
 )
 
 @Serializable
+data class Preset(val id: String, val name: String, val icon: String? = null)
+
+const val PRESET_SLOTS = 12
+
+@Serializable
 data class DownloadItem(
     val id: String,
     val name: String,
@@ -173,6 +178,22 @@ class Prefs(context: Context) {
             sp.edit().putString("downloads_v2", json.encodeToString(list)).remove("downloads").apply()
             _downloads.value = list
         }
+    }
+
+    // ---------- Channel presets (per profile) ----------
+
+    fun presets(pid: String): List<Preset?> {
+        val saved = runCatching {
+            json.decodeFromString<List<Preset?>>(sp.getString("presets_$pid", "[]") ?: "[]")
+        }.getOrDefault(emptyList())
+        return List(PRESET_SLOTS) { saved.getOrNull(it) }
+    }
+
+    fun setPreset(pid: String, slot: Int, preset: Preset?) {
+        val list = presets(pid).toMutableList()
+        if (slot !in list.indices) return
+        list[slot] = preset
+        sp.edit().putString("presets_$pid", json.encodeToString(list)).apply()
     }
 
     // ---------- Settings ----------

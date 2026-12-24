@@ -34,7 +34,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val DP_PER_MINUTE = 4f        // 30 minutes = 120 dp
-private const val WINDOW_HOURS = 12
+private const val WINDOW_HOURS = 24
 private val ROW_HEIGHT = 72.dp
 private val CHANNEL_WIDTH = 112.dp
 private val NowFill = Color(0xFF243447)
@@ -83,7 +83,8 @@ fun EpgGuide(
                 Box(Modifier.width(totalWidth).fillMaxHeight()) {
                     var t = winStart
                     while (t < winEnd) {
-                        val label = if (t % 86_400L == 0L || t == winStart) "${fmtDate(t, "EEE")} ${fmtTime(t)}" else fmtTime(t)
+                        val local = java.time.Instant.ofEpochSecond(t).atZone(java.time.ZoneId.systemDefault())
+                        val label = if ((local.hour == 0 && local.minute == 0) || t == winStart) "${fmtDate(t, "EEE")} ${fmtTime(t)}" else fmtTime(t)
                         Text(
                             label, color = Pal.Muted, fontSize = 13.sp,
                             modifier = Modifier.align(Alignment.CenterStart).offset(x = xOf(t, winStart) + 6.dp),

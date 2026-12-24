@@ -18,6 +18,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forward10
@@ -38,6 +39,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -133,6 +136,18 @@ class PlayerController(val player: ExoPlayer, private val onPlayingChanged: (Boo
         }
     }
 
+    /** Jump to a specific item (used by presets); adds it to the queue if it isn't there. */
+    fun playItem(item: PlayItem) {
+        val i = items.indexOfFirst { it.kind == item.kind && it.id == item.id }
+        if (i >= 0) {
+            index = i
+        } else {
+            items = items + item
+            index = items.lastIndex
+        }
+        playCurrent()
+    }
+
     /** Next/previous channel (or episode). */
     fun step(delta: Int) {
         if (items.size < 2) return
@@ -217,7 +232,13 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
         poke++
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    // Foldables / tablets (Pixel Fold open): video on one side, channel presets on the other.
+    val bigScreen = LocalConfiguration.current.smallestScreenWidthDp >= 600
+    var showPresets by rememberSaveable { mutableStateOf(bigScreen) }
+    val panelOn = showPresets && !inPip && c.isLive && c.pid.isNotEmpty()
+
+    Row(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.weight(1f).fillMaxHeight()) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -355,11 +376,19 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                                 resize = mode; resizeLabel = label; poke++
                             }
                             BarButton(Icons.Filled.PictureInPictureAlt, "Picture in picture") { onPip() }
+                            if (c.isLive && c.pid.isNotEmpty()) {
+                                BarButton(Icons.Filled.Dashboard, if (showPresets) "Hide presets" else "Show presets",
+                                    tint = if (showPresets) Pal.Red else Color.White) { showPresets = !showPresets; poke++ }
+                            }
                             BarButton(Icons.Filled.Subtitles, "Subtitles and audio") { showTracks = true }
                         }
                     }
                 }
             }
+        }
+        }
+        if (panelOn) {
+            PresetPanel(c, Modifier.width(if (bigScreen) 320.dp else 260.dp).fillMaxHeight())
         }
     }
 
