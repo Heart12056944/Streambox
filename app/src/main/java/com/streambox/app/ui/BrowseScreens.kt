@@ -25,7 +25,10 @@ import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -102,13 +105,27 @@ private fun CategoryRow(text: String, onClick: () -> Unit) {
 
 // ---------- Shared toolbar state for list screens ----------
 
-private class BrowseState {
+private class BrowseState(grid: Boolean = false) {
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
     var favOnly by mutableStateOf(false)
-    var grid by mutableStateOf(false)
+    var grid by mutableStateOf(grid)
     var sort by mutableStateOf(SortMode.DEFAULT)
 }
+
+/** Keeps search text, filters and layout when you open something and come back. */
+private val BrowseStateSaver = listSaver<BrowseState, Any>(
+    save = { listOf(it.query, it.searching, it.favOnly, it.grid, it.sort.name) },
+    restore = {
+        BrowseState().apply {
+            query = it[0] as String
+            searching = it[1] as Boolean
+            favOnly = it[2] as Boolean
+            grid = it[3] as Boolean
+            sort = SortMode.valueOf(it[4] as String)
+        }
+    },
+)
 
 @Composable
 private fun BrowseBar(title: String, s: BrowseState, onBack: () -> Unit) {
@@ -155,7 +172,9 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val loader = rememberLoader(pid, catId) { client.liveStreams() to client.liveCategories() }
     val favs by Repo.prefs.favoritesFlow(pid, "live").collectAsState(initial = emptySet())
-    val s = remember { BrowseState() }
+    val s = rememberSaveable(saver = BrowseStateSaver) { BrowseState() }
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
 
     val data = loader.value
     val title = data?.let { categoryTitle(catId, it.second, it.first.size) } ?: "Channels"
@@ -193,6 +212,7 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                     if (catId == CAT_FAV && s.query.isBlank()) "Long-press a channel to add it to favourites." else null,
                 )
                 s.grid -> LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Adaptive(160.dp),
                     contentPadding = PaddingValues(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -202,7 +222,7 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                         ChannelTile(ch, client, ch.id in favs, { playAt(i) }) { Repo.prefs.toggleFavorite(pid, "live", ch.id) }
                     }
                 }
-                else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                else -> LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
                     itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
                         ChannelRow(ch, client, ch.id in favs, { playAt(i) }) { Repo.prefs.toggleFavorite(pid, "live", ch.id) }
                     }
@@ -299,7 +319,9 @@ fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> U
         }
     }
     val favs by Repo.prefs.favoritesFlow(pid, type).collectAsState(initial = emptySet())
-    val s = remember { BrowseState().apply { grid = true } }
+    val s = rememberSaveable(saver = BrowseStateSaver) { BrowseState(grid = true) }
+    val listState = rememberLazyListState()
+    val gridState = rememberLazyGridState()
     val data = loader.value
     val title = data?.let { categoryTitle(catId, it.second, it.first.size) } ?: if (type == "movie") "Movies" else "Series"
 
@@ -329,6 +351,7 @@ fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> U
                     if (catId == CAT_FAV && s.query.isBlank()) "Long-press a poster to add it to favourites." else null,
                 )
                 s.grid -> LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Adaptive(112.dp),
                     contentPadding = PaddingValues(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -338,7 +361,7 @@ fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> U
                         PosterTile(p, p.id in favs, { onOpen(p.id) }) { Repo.prefs.toggleFavorite(pid, type, p.id) }
                     }
                 }
-                else -> LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                else -> LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
                     items(shown, key = { it.id }) { p ->
                         PosterRow(p, p.id in favs, { onOpen(p.id) }) { Repo.prefs.toggleFavorite(pid, type, p.id) }
                     }

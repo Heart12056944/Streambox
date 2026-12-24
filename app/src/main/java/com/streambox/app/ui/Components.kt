@@ -195,7 +195,7 @@ fun AppBar(
 @Composable
 fun RowScope.SearchField(query: String, onChange: (String) -> Unit) {
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
+    LaunchedEffect(Unit) { if (query.isEmpty()) runCatching { focus.requestFocus() } }
     BasicTextField(
         value = query,
         onValueChange = onChange,
