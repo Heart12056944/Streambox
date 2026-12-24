@@ -182,6 +182,11 @@ class Prefs(context: Context) {
         get() = sp.getString("live_format", "m3u8") ?: "m3u8"
         set(v) = sp.edit().putString("live_format", v).apply()
 
+    /** Live TV layout: "list", "tiles" or "guide". */
+    var liveLayout: String
+        get() = sp.getString("live_layout", "list") ?: "list"
+        set(v) = sp.edit().putString("live_layout", v).apply()
+
     var use24h: Boolean
         get() = sp.getBoolean("use_24h", true)
         set(v) = sp.edit().putBoolean("use_24h", v).apply()

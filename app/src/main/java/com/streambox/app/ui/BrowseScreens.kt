@@ -15,6 +15,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ViewList
+import androidx.compose.material.icons.filled.CalendarViewWeek
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -105,7 +107,8 @@ private fun CategoryRow(text: String, onClick: () -> Unit) {
 
 // ---------- Shared toolbar state for list screens ----------
 
-private class BrowseState(grid: Boolean = false) {
+private class BrowseState(grid: Boolean = false, guide: Boolean = false) {
+    var guide by mutableStateOf(guide)
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
     var favOnly by mutableStateOf(false)
@@ -115,7 +118,7 @@ private class BrowseState(grid: Boolean = false) {
 
 /** Keeps search text, filters and layout when you open something and come back. */
 private val BrowseStateSaver = listSaver<BrowseState, Any>(
-    save = { listOf(it.query, it.searching, it.favOnly, it.grid, it.sort.name) },
+    save = { listOf(it.query, it.searching, it.favOnly, it.grid, it.sort.name, it.guide) },
     restore = {
         BrowseState().apply {
             query = it[0] as String
@@ -123,12 +126,18 @@ private val BrowseStateSaver = listSaver<BrowseState, Any>(
             favOnly = it[2] as Boolean
             grid = it[3] as Boolean
             sort = SortMode.valueOf(it[4] as String)
+            guide = it[5] as Boolean
         }
     },
 )
 
 @Composable
-private fun BrowseBar(title: String, s: BrowseState, onBack: () -> Unit) {
+private fun BrowseBar(
+    title: String,
+    s: BrowseState,
+    onBack: () -> Unit,
+    layoutButton: (@Composable () -> Unit)? = null,
+) {
     BackHandler(enabled = s.searching) { s.searching = false; s.query = "" }
     val searchTitle: (@Composable RowScope.() -> Unit)? =
         if (s.searching) { { SearchField(s.query) { s.query = it } } } else null
@@ -151,8 +160,51 @@ private fun BrowseBar(title: String, s: BrowseState, onBack: () -> Unit) {
             )
         }
         SortButton(s.sort) { s.sort = it }
-        IconButton(onClick = { s.grid = !s.grid }) {
-            Icon(if (s.grid) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView, "Change layout", tint = Color.White)
+        if (layoutButton != null) {
+            layoutButton()
+        } else {
+            IconButton(onClick = { s.grid = !s.grid }) {
+                Icon(if (s.grid) Icons.AutoMirrored.Filled.ViewList else Icons.Filled.GridView, "Change layout", tint = Color.White)
+            }
+        }
+    }
+}
+
+/** List / Tiles / Guide picker for live TV. The choice is remembered between visits. */
+@Composable
+private fun LiveLayoutButton(s: BrowseState) {
+    var open by remember { mutableStateOf(false) }
+    val current = when { s.guide -> "guide"; s.grid -> "tiles"; else -> "list" }
+    fun pick(mode: String) {
+        s.guide = mode == "guide"
+        s.grid = mode == "tiles"
+        Repo.prefs.liveLayout = mode
+        open = false
+    }
+    Box {
+        IconButton(onClick = { open = true }) {
+            Icon(
+                when (current) {
+                    "guide" -> Icons.Filled.CalendarViewWeek
+                    "tiles" -> Icons.Filled.GridView
+                    else -> Icons.AutoMirrored.Filled.ViewList
+                },
+                "Change layout", tint = Color.White,
+            )
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            listOf(
+                Triple("list", "List", Icons.AutoMirrored.Filled.ViewList),
+                Triple("tiles", "Tiles", Icons.Filled.GridView),
+                Triple("guide", "Guide (TV grid)", Icons.Filled.CalendarViewWeek),
+            ).forEach { (mode, label, icon) ->
+                DropdownMenuItem(
+                    text = { Text(label) },
+                    leadingIcon = { Icon(icon, null) },
+                    trailingIcon = { if (mode == current) Icon(Icons.Filled.Check, null, tint = Pal.Red) },
+                    onClick = { pick(mode) },
+                )
+            }
         }
     }
 }
@@ -172,7 +224,10 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val loader = rememberLoader(pid, catId) { client.liveStreams() to client.liveCategories() }
     val favs by Repo.prefs.favoritesFlow(pid, "live").collectAsState(initial = emptySet())
-    val s = rememberSaveable(saver = BrowseStateSaver) { BrowseState() }
+    val s = rememberSaveable(saver = BrowseStateSaver) {
+        val mode = Repo.prefs.liveLayout
+        BrowseState(grid = mode == "tiles", guide = mode == "guide")
+    }
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
 
@@ -203,13 +258,21 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize()) {
-        BrowseBar(title, s, onBack)
+        BrowseBar(title, s, onBack, layoutButton = { LiveLayoutButton(s) })
         LoaderBody(loader) {
             when {
                 shown.isEmpty() -> MessageView(
                     Icons.Filled.Tv,
                     if (s.query.isNotBlank()) "No channels match \"${s.query}\"" else "Nothing here yet",
                     if (catId == CAT_FAV && s.query.isBlank()) "Long-press a channel to add it to favourites." else null,
+                )
+                s.guide -> EpgGuide(
+                    channels = shown,
+                    client = client,
+                    favs = favs,
+                    listState = listState,
+                    onPlay = { playAt(it) },
+                    onToggleFav = { Repo.prefs.toggleFavorite(pid, "live", it.id) },
                 )
                 s.grid -> LazyVerticalGrid(
                     state = gridState,

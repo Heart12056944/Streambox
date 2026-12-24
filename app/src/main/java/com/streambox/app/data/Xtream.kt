@@ -284,7 +284,7 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
         return epgGate.withPermit {
             cachedEpg(streamId) ?: run {
                 val list = try {
-                    parseEpg(call("action" to "get_short_epg", "stream_id" to streamId, "limit" to "8"))
+                    parseEpg(call("action" to "get_short_epg", "stream_id" to streamId, "limit" to "16"))
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
