@@ -196,7 +196,7 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
     private fun parseCats(e: JsonElement) = e.objects().mapNotNull { o ->
         val id = o.s("category_id") ?: return@mapNotNull null
         Category(id, o.s("category_name") ?: "Untitled")
-    }
+    }.distinctBy { it.id }
 
     private val liveCats = Cached { parseCats(call("action" to "get_live_categories")) }
     private val vodCats = Cached { parseCats(call("action" to "get_vod_categories")) }
@@ -215,7 +215,7 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
                 archiveDays = o.i("tv_archive_duration") ?: 0,
                 added = o.l("added") ?: 0,
             )
-        }
+        }.distinctBy { it.id }
     }
 
     private val vod = Cached {
@@ -229,7 +229,7 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
                 rating = o.s("rating"),
                 added = o.l("added") ?: 0,
             )
-        }
+        }.distinctBy { it.id }
     }
 
     private val seriesList = Cached {
@@ -243,7 +243,7 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
                 rating = o.s("rating"),
                 lastModified = o.l("last_modified") ?: 0,
             )
-        }
+        }.distinctBy { it.id }
     }
 
     suspend fun liveCategories() = liveCats.get()
@@ -334,6 +334,7 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
                 val epId = o.s("id") ?: return@forEach
                 val season = o.i("season") ?: seasonKey ?: 1
                 val epInfo = o["info"] as? JsonObject
+                if (seasons[season]?.any { it.id == epId } == true) return@forEach
                 seasons.getOrPut(season) { mutableListOf() } += Episode(
                     id = epId,
                     title = o.s("title") ?: "Episode",
