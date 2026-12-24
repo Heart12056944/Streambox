@@ -105,6 +105,7 @@ private fun Section(label: String, body: String?) {
 fun MovieDetailScreen(pid: String, id: String, onBack: () -> Unit) {
     val client = remember(pid) { Repo.client(pid) } ?: return
     val ctx = LocalContext.current
+    val askNotifications = rememberNotificationAsk()
     val loader = rememberLoader(pid, id) {
         val stream = client.vodStreams().firstOrNull { it.id == id } ?: error("This movie is no longer available")
         stream to runCatching { client.vodInfo(id) }.getOrNull()
@@ -137,8 +138,9 @@ fun MovieDetailScreen(pid: String, id: String, onBack: () -> Unit) {
                 }
                 OutlinedButton(
                     onClick = {
+                        askNotifications()
                         val ok = Downloads.enqueue(ctx, url, m.name, ext, info?.cover ?: m.icon)
-                        Toast.makeText(ctx, if (ok) "Download started" else "Couldn't start the download", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, if (ok) "Downloading — see Downloads on the home screen" else "Couldn't start the download", Toast.LENGTH_SHORT).show()
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.height(54.dp),
@@ -164,6 +166,7 @@ fun MovieDetailScreen(pid: String, id: String, onBack: () -> Unit) {
 fun SeriesDetailScreen(pid: String, id: String, onBack: () -> Unit) {
     val client = remember(pid) { Repo.client(pid) } ?: return
     val ctx = LocalContext.current
+    val askNotifications = rememberNotificationAsk()
     val loader = rememberLoader(pid, id) {
         val item = client.series().firstOrNull { it.id == id }
         item to client.seriesInfo(id)
@@ -226,11 +229,12 @@ fun SeriesDetailScreen(pid: String, id: String, onBack: () -> Unit) {
                 }
                 itemsIndexed(episodes, key = { _, e -> e.id }) { i, e ->
                     EpisodeRow(e, onPlay = { playEpisode(i) }) {
+                        askNotifications()
                         val ok = Downloads.enqueue(
                             ctx, client.episodeUrl(e.id, e.extension),
                             "${info.name} S${e.season}E${e.num} ${e.title}", e.extension, e.image ?: info.cover,
                         )
-                        Toast.makeText(ctx, if (ok) "Download started" else "Couldn't start the download", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, if (ok) "Downloading — see Downloads on the home screen" else "Couldn't start the download", Toast.LENGTH_SHORT).show()
                     }
                 }
             }

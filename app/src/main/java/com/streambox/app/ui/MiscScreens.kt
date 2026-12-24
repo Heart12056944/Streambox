@@ -1,6 +1,5 @@
 package com.streambox.app.ui
 
-import android.app.DownloadManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -131,52 +130,53 @@ fun ReplayGuideScreen(pid: String, streamId: String, onBack: () -> Unit) {
 @Composable
 fun DownloadsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
-    var list by remember { mutableStateOf(emptyList<Downloads.Status>()) }
-    var tick by remember { mutableIntStateOf(0) }
-    LaunchedEffect(tick) {
-        while (true) {
-            list = withContext(Dispatchers.IO) { Downloads.query(ctx) }
-            delay(1000)
-        }
-    }
+    val list by Repo.prefs.downloads.collectAsState()
     Column(Modifier.fillMaxSize()) {
         AppBar("Downloads", onBack)
         if (list.isEmpty()) {
             MessageView(Icons.Filled.Download, "No downloads", "Open a movie or episode and tap Download to watch it offline.")
         } else {
             LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
-                items(list, key = { it.record.downloadId }) { d ->
-                    val done = d.status == DownloadManager.STATUS_SUCCESSFUL
+                items(list, key = { it.id }) { d ->
+                    val done = d.status == "done"
                     FocusCard(
                         onClick = {
-                            if (done && d.localUri != null) {
-                                ctx.play("", listOf(PlayItem("local", d.record.downloadId.toString(), d.record.name, d.record.icon, d.localUri)), 0)
+                            if (done) {
+                                val uri = android.net.Uri.fromFile(java.io.File(d.path)).toString()
+                                ctx.play("", listOf(PlayItem("local", d.id, d.name, d.icon, uri)), 0)
                             }
                         },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
                     ) {
                         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            NetImage(d.record.icon, Modifier.width(54.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)),
+                            NetImage(d.icon, Modifier.width(54.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)),
                                 fallback = Icons.Filled.Movie, contentScale = ContentScale.Crop, background = Color(0xFF1A1A1A))
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(d.record.name, color = Color.White, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(d.name, color = Color.White, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(4.dp))
                                 when (d.status) {
-                                    DownloadManager.STATUS_SUCCESSFUL -> Text("Ready · ${mb(d.total)}", color = Pal.Blue, fontSize = 13.sp)
-                                    DownloadManager.STATUS_FAILED -> Text("Failed — the provider may not allow downloads", color = Pal.Red, fontSize = 13.sp)
-                                    DownloadManager.STATUS_PAUSED -> Text("Paused (waiting for network)", color = Pal.Muted, fontSize = 13.sp)
-                                    -1 -> Text("Removed", color = Pal.Muted, fontSize = 13.sp)
+                                    "done" -> Text("Ready · ${mb(d.total)}", color = Pal.Blue, fontSize = 13.sp)
+                                    "failed" -> {
+                                        Text(d.error ?: "Download failed", color = Pal.Red, fontSize = 13.sp)
+                                        TextButton(onClick = { Downloads.retry(ctx, d.id) }, contentPadding = PaddingValues(0.dp)) {
+                                            Text("Retry", color = Pal.Blue)
+                                        }
+                                    }
+                                    "queued" -> Text("Waiting to start…", color = Pal.Muted, fontSize = 13.sp)
                                     else -> {
-                                        val p = if (d.total > 0) d.done.toFloat() / d.total else 0f
-                                        LinearProgressIndicator(progress = { p }, color = Pal.Red, modifier = Modifier.fillMaxWidth())
+                                        if (d.total > 0) {
+                                            LinearProgressIndicator(progress = { d.done.toFloat() / d.total }, color = Pal.Red, modifier = Modifier.fillMaxWidth())
+                                        } else {
+                                            LinearProgressIndicator(color = Pal.Red, modifier = Modifier.fillMaxWidth())
+                                        }
                                         Text("${mb(d.done)} of ${if (d.total > 0) mb(d.total) else "?"}", color = Pal.Muted, fontSize = 12.sp)
                                     }
                                 }
                             }
                             if (done) Icon(Icons.Filled.PlayArrow, null, tint = Color.White)
-                            IconButton(onClick = { Downloads.remove(ctx, d.record.downloadId); tick++ }) {
-                                Icon(Icons.Filled.Delete, "Delete download", tint = Pal.Red)
+                            IconButton(onClick = { Downloads.remove(ctx, d.id) }) {
+                                Icon(Icons.Filled.Delete, if (done) "Delete download" else "Cancel download", tint = Pal.Red)
                             }
                         }
                     }

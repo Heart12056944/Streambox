@@ -44,10 +44,17 @@ data class RecentItem(
 )
 
 @Serializable
-data class DownloadRecord(
-    val downloadId: Long,
+data class DownloadItem(
+    val id: String,
     val name: String,
     val icon: String? = null,
+    val url: String,
+    val path: String,             // final file on the device
+    val status: String = "queued", // queued, running, done, failed
+    val done: Long = 0,
+    val total: Long = 0,          // 0 = unknown
+    val error: String? = null,
+    val created: Long = System.currentTimeMillis(),
 )
 
 /** Everything the app keeps on the device. All of it is private to the app. */
@@ -135,16 +142,37 @@ class Prefs(context: Context) {
 
     // ---------- Downloads ----------
 
-    fun downloads(): List<DownloadRecord> = runCatching {
-        json.decodeFromString<List<DownloadRecord>>(sp.getString("downloads", "[]") ?: "[]")
+    private val dlLock = Any()
+    private val _downloads = MutableStateFlow(loadDownloads())
+    val downloads: StateFlow<List<DownloadItem>> = _downloads
+
+    private fun loadDownloads(): List<DownloadItem> = runCatching {
+        json.decodeFromString<List<DownloadItem>>(sp.getString("downloads_v2", "[]") ?: "[]")
     }.getOrDefault(emptyList())
 
-    fun addDownload(r: DownloadRecord) {
-        sp.edit().putString("downloads", json.encodeToString(listOf(r) + downloads())).apply()
+    fun download(id: String): DownloadItem? = _downloads.value.firstOrNull { it.id == id }
+
+    /** Adds a download, or changes one in place. Safe to call from the download worker. */
+    fun updateDownload(id: String, item: DownloadItem? = null, change: (DownloadItem) -> DownloadItem = { it }) {
+        synchronized(dlLock) {
+            val list = _downloads.value.toMutableList()
+            val i = list.indexOfFirst { it.id == id }
+            when {
+                i >= 0 -> list[i] = change(list[i])
+                item != null -> list.add(0, item)
+                else -> return
+            }
+            sp.edit().putString("downloads_v2", json.encodeToString(list)).apply()
+            _downloads.value = list
+        }
     }
 
-    fun removeDownload(id: Long) {
-        sp.edit().putString("downloads", json.encodeToString(downloads().filterNot { it.downloadId == id })).apply()
+    fun removeDownload(id: String) {
+        synchronized(dlLock) {
+            val list = _downloads.value.filterNot { it.id == id }
+            sp.edit().putString("downloads_v2", json.encodeToString(list)).remove("downloads").apply()
+            _downloads.value = list
+        }
     }
 
     // ---------- Settings ----------
