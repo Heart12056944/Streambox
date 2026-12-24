@@ -237,8 +237,9 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     var showPresets by rememberSaveable { mutableStateOf(bigScreen) }
     val panelOn = showPresets && !inPip && c.isLive && c.pid.isNotEmpty()
 
-    Row(Modifier.fillMaxSize().background(Color.Black)) {
-    Box(Modifier.weight(1f).fillMaxHeight()) {
+    val panelWidth = if (bigScreen) 320.dp else 260.dp
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize().padding(end = if (panelOn) panelWidth else 0.dp)) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -388,7 +389,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
         }
         }
         if (panelOn) {
-            PresetPanel(c, Modifier.width(if (bigScreen) 320.dp else 260.dp).fillMaxHeight())
+            PresetPanel(c, Modifier.align(Alignment.CenterEnd).width(panelWidth).fillMaxHeight())
         }
     }
 
