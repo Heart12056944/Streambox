@@ -234,7 +234,11 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
 
     // Foldables / tablets (Pixel Fold open): video on one side, channel presets on the other.
     val bigScreen = LocalConfiguration.current.smallestScreenWidthDp >= 600
-    var showPresets by rememberSaveable { mutableStateOf(bigScreen) }
+    // Follows the screen (unfold = panel on, fold = off) until you tap the panel button yourself.
+    var presetsChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var lastBigScreen by rememberSaveable { mutableStateOf(bigScreen) }
+    if (bigScreen != lastBigScreen) { lastBigScreen = bigScreen; presetsChoice = null }
+    val showPresets = presetsChoice ?: bigScreen
     val panelOn = showPresets && !inPip && c.isLive && c.pid.isNotEmpty()
 
     val panelWidth = if (bigScreen) 320.dp else 260.dp
@@ -379,7 +383,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                             BarButton(Icons.Filled.PictureInPictureAlt, "Picture in picture") { onPip() }
                             if (c.isLive && c.pid.isNotEmpty()) {
                                 BarButton(Icons.Filled.Dashboard, if (showPresets) "Hide presets" else "Show presets",
-                                    tint = if (showPresets) Pal.Red else Color.White) { showPresets = !showPresets; poke++ }
+                                    tint = if (showPresets) Pal.Red else Color.White) { presetsChoice = !showPresets; poke++ }
                             }
                             BarButton(Icons.Filled.Subtitles, "Subtitles and audio") { showTracks = true }
                         }

@@ -194,7 +194,14 @@ private fun GuideRow(
             Box(Modifier.width(totalWidth).fillMaxHeight()) {
                 val shown = epg?.filter { it.end > winStart && it.start < winEnd }
                 when {
-                    shown == null -> Unit // still loading
+                    shown == null -> Box(
+                        Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(6.dp))
+                            .background(Color(0xFF181818)).clickable(onClick = onPlay)
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        Text("Loading guide…", color = Color(0xFF777777), fontSize = 13.sp)
+                    }
                     shown.isEmpty() -> Box(
                         Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(6.dp))
                             .background(Pal.Card).clickable(onClick = onPlay)

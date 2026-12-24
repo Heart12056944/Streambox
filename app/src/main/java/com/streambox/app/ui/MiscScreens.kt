@@ -228,6 +228,11 @@ fun SettingsScreen(onBack: () -> Unit) {
             OutlinedButton(onClick = { Repo.clearCaches(); cleared = true }) { Text("Refresh", color = Color.White) }
         }
         Header("About")
+        val ctx = LocalContext.current
+        val version = remember {
+            runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+        }
+        Text("Version $version", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
         Text(
             "Streambox plays streams from an Xtream Codes compatible service you already subscribe to. It doesn't include any channels or content of its own.",
             color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
