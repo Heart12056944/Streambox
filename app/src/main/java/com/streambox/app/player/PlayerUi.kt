@@ -1,3 +1,5 @@
+@file:kotlin.OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.streambox.app.player
 
 import androidx.annotation.OptIn
@@ -374,9 +376,9 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(item.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    maxLines = 1, modifier = Modifier.androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE))
                                 Text(subtitleFor(item, c.isLive, epg, pos, dur), color = Pal.Blue, fontSize = 16.sp,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    maxLines = 1, modifier = Modifier.androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE))
                             }
                             if (c.isLive && epg.isNotEmpty()) BarButton(Icons.Filled.Schedule, "Programme guide") { showGuide = true }
                             if (!c.isLive) BarButton(Icons.Filled.Replay10, "Back 10 seconds") { seekBy(-10_000) }

@@ -1,3 +1,5 @@
+@file:kotlin.OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.streambox.app.ui
 
 import androidx.compose.foundation.ScrollState
@@ -193,7 +195,7 @@ private fun GuideRow(
                         Icon(Icons.Filled.Favorite, null, tint = Pal.Pink, modifier = Modifier.size(11.dp))
                         Spacer(Modifier.width(3.dp))
                     }
-                    Text(ch.name, color = Color.White, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(ch.name, color = Color.White, fontSize = 11.sp, maxLines = 1, modifier = Modifier.androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE))
                 }
             }
         }
@@ -239,7 +241,7 @@ private fun GuideRow(
                                     color = if (onNow) Pal.Blue else Color.White,
                                     fontSize = 14.sp,
                                     fontWeight = if (onNow) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    maxLines = 1, modifier = Modifier.androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE),
                                 )
                                 Text(
                                     "${fmtTime(e.start)} – ${fmtTime(e.end)}",

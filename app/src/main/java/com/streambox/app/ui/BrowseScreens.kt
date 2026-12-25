@@ -1,3 +1,5 @@
+@file:kotlin.OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.streambox.app.ui
 
 import androidx.activity.compose.BackHandler
@@ -313,7 +315,7 @@ private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, onCli
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(ch.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        maxLines = 1, modifier = Modifier.weight(1f, fill = false).androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE))
                     if (fav) {
                         Spacer(Modifier.width(6.dp))
                         Icon(Icons.Filled.Favorite, "Favourite", tint = Pal.Pink, modifier = Modifier.size(16.dp))
@@ -335,7 +337,7 @@ private fun ChannelTile(ch: LiveStream, client: XtreamClient, fav: Boolean, onCl
                 if (fav) Icon(Icons.Filled.Favorite, null, tint = Pal.Pink, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp))
             }
             Spacer(Modifier.height(8.dp))
-            Text(ch.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(ch.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE))
             EpgLines(ch, client, max = 1)
         }
     }
@@ -363,7 +365,7 @@ private fun EpgLines(ch: LiveStream, client: XtreamClient, max: Int) {
                 fontSize = if (i == 0) 16.sp else 15.sp,
                 fontWeight = if (i == 0) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE),
             )
         }
     }
