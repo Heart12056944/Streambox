@@ -1,6 +1,11 @@
 package com.streambox.app
 
+import android.content.Intent
 import android.net.Uri
+import androidx.lifecycle.lifecycleScope
+import com.streambox.app.player.PlayItem
+import com.streambox.app.player.play
+import kotlinx.coroutines.launch
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,6 +36,36 @@ class MainActivity : ComponentActivity() {
         setContent {
             StreamboxTheme { AppNav() }
         }
+        if (savedInstanceState == null) playFromAlert(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        playFromAlert(intent)
+    }
+
+    /** A watch-alert notification was tapped: start the channel it named. */
+    private fun playFromAlert(i: Intent?) {
+        val pid = i?.getStringExtra(EXTRA_PID) ?: return
+        val ids = i.getStringArrayListExtra(EXTRA_STREAMS) ?: return
+        val first = i.getIntExtra(EXTRA_INDEX, 0)
+        i.removeExtra(EXTRA_PID)
+        lifecycleScope.launch {
+            val client = Repo.client(pid) ?: return@launch
+            val streams = runCatching { client.liveStreams() }.getOrNull() ?: return@launch
+            val byId = streams.associateBy { it.id }
+            val fmt = Repo.prefs.liveFormat
+            val items = ids.mapNotNull { byId[it] }.map {
+                PlayItem("live", it.id, it.name, it.icon, client.liveUrl(it.id, fmt), favType = "live")
+            }
+            if (items.isNotEmpty()) play(pid, items, first.coerceIn(0, items.lastIndex))
+        }
+    }
+
+    companion object {
+        const val EXTRA_PID = "alert_pid"
+        const val EXTRA_STREAMS = "alert_streams"
+        const val EXTRA_INDEX = "alert_index"
     }
 }
 
@@ -81,6 +116,7 @@ fun AppNav() {
                     onSection = { type -> nav.navigate("cats/$pid/$type") },
                     onDownloads = { nav.navigate("downloads") },
                     onReplay = { nav.navigate("replay/$pid") },
+                    onAlerts = { nav.navigate("alerts/$pid") },
                 )
             }
 
@@ -120,6 +156,10 @@ fun AppNav() {
 
             composable("replayGuide/{pid}/{sid}") { e ->
                 ReplayGuideScreen(e.arg("pid"), e.arg("sid"), onBack = { nav.popBackStack() })
+            }
+
+            composable("alerts/{pid}") { e ->
+                AlertsScreen(e.arg("pid"), onBack = { nav.popBackStack() })
             }
 
             composable("downloads") { DownloadsScreen(onBack = { nav.popBackStack() }) }

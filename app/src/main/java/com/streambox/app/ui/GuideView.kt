@@ -53,6 +53,7 @@ fun EpgGuide(
     listState: LazyListState,
     onPlay: (Int) -> Unit,
     onToggleFav: (LiveStream) -> Unit,
+    onAlert: ((String) -> Unit)? = null,
 ) {
     val now by produceState(nowSec()) {
         while (true) { delay(30_000); value = nowSec() }
@@ -135,7 +136,14 @@ fun EpgGuide(
             confirmButton = {
                 TextButton(onClick = { detail = null; onPlay(i) }) { Text("Watch channel", color = Pal.Red) }
             },
-            dismissButton = { TextButton(onClick = { detail = null }) { Text("Close") } },
+            dismissButton = {
+                Row {
+                    if (onAlert != null) {
+                        TextButton(onClick = { onAlert(e.title); detail = null }) { Text("Alert me", color = Pal.Blue) }
+                    }
+                    TextButton(onClick = { detail = null }) { Text("Close") }
+                }
+            },
         )
     }
 }

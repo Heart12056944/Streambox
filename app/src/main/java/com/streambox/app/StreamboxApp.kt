@@ -7,5 +7,6 @@ class StreamboxApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Repo.init(this)
+        com.streambox.app.data.Alerts.ensurePeriodic(this)
     }
 }

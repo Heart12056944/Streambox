@@ -196,6 +196,62 @@ class Prefs(context: Context) {
         sp.edit().putString("presets_$pid", json.encodeToString(list)).apply()
     }
 
+    // ---------- Watch alerts ----------
+
+    private val _topics = MutableStateFlow(
+        runCatching { json.decodeFromString<List<Topic>>(sp.getString("topics", "[]") ?: "[]") }.getOrDefault(emptyList())
+    )
+    val topics: StateFlow<List<Topic>> = _topics
+
+    private fun saveTopics(list: List<Topic>) {
+        sp.edit().putString("topics", json.encodeToString(list)).apply()
+        _topics.value = list
+    }
+
+    /** Returns false if an identical topic already exists. */
+    fun addTopic(t: Topic): Boolean {
+        if (_topics.value.any { it.query.equals(t.query, ignoreCase = true) }) return false
+        saveTopics(_topics.value + t)
+        return true
+    }
+
+    fun setTopicEnabled(id: String, enabled: Boolean) =
+        saveTopics(_topics.value.map { if (it.id == id) it.copy(enabled = enabled) else it })
+
+    fun removeTopic(id: String) = saveTopics(_topics.value.filterNot { it.id == id })
+
+    private val _matches = MutableStateFlow(
+        runCatching { json.decodeFromString<List<AlertMatch>>(sp.getString("alert_matches", "[]") ?: "[]") }.getOrDefault(emptyList())
+    )
+    val alertMatches: StateFlow<List<AlertMatch>> = _matches
+
+    fun setAlertMatches(list: List<AlertMatch>) {
+        sp.edit().putString("alert_matches", json.encodeToString(list)).apply()
+        _matches.value = list
+    }
+
+    private val _scanStatus = MutableStateFlow(
+        runCatching { json.decodeFromString<ScanStatus>(sp.getString("scan_status", "") ?: "") }.getOrDefault(ScanStatus())
+    )
+    val scanStatus: StateFlow<ScanStatus> = _scanStatus
+
+    fun setScanStatus(s: ScanStatus) {
+        sp.edit().putString("scan_status", json.encodeToString(s)).apply()
+        _scanStatus.value = s
+    }
+
+    fun wasNotified(key: String): Boolean = sp.getStringSet("notified", emptySet())?.contains(key) == true
+
+    fun markNotified(key: String) {
+        val set = (sp.getStringSet("notified", emptySet()) ?: emptySet()).toMutableList()
+        set += key
+        sp.edit().putStringSet("notified", set.takeLast(400).toSet()).apply()
+    }
+
+    var alertsWifiOnly: Boolean
+        get() = sp.getBoolean("alerts_wifi_only", false)
+        set(v) = sp.edit().putBoolean("alerts_wifi_only", v).apply()
+
     // ---------- Settings ----------
 
     /** "m3u8" (HLS) or "ts" (MPEG-TS) for live channels. */

@@ -375,6 +375,13 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
         return b.build().toString()
     }
 
+    /** The panel's full programme guide (XMLTV), for watch alerts. */
+    fun xmltvUrl(): String =
+        "$base/xmltv.php".toHttpUrlOrNull()?.newBuilder()
+            ?.addQueryParameter("username", profile.username)
+            ?.addQueryParameter("password", profile.password)
+            ?.build()?.toString() ?: ""
+
     fun liveUrl(id: String, format: String) =
         streamUrl("live", profile.username, profile.password, "$id.$format")
 

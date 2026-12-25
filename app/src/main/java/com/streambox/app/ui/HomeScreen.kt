@@ -7,6 +7,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LiveTv
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Settings
@@ -39,6 +40,7 @@ fun HomeScreen(
     onSection: (String) -> Unit, // live / movie / series
     onDownloads: () -> Unit,
     onReplay: () -> Unit,
+    onAlerts: () -> Unit,
 ) {
     val profile = Repo.profile(pid)
     if (profile == null) {
@@ -84,6 +86,12 @@ fun HomeScreen(
                 }
             },
             actions = {
+                val alertCount = Repo.prefs.alertMatches.collectAsState().value.count { it.pid == pid && it.end > com.streambox.app.data.nowSec() }
+                IconButton(onClick = onAlerts) {
+                    BadgedBox(badge = { if (alertCount > 0) Badge(containerColor = Pal.Red) { Text("$alertCount") } }) {
+                        Icon(Icons.Filled.Notifications, "Watch alerts", tint = Color.White)
+                    }
+                }
                 IconButton(onClick = onProfiles) { Icon(Icons.Filled.People, "Profiles", tint = Color.White) }
                 IconButton(onClick = onSettings) { Icon(Icons.Filled.Settings, "Settings", tint = Color.White) }
                 Box {

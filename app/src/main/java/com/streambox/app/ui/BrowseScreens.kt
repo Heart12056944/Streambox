@@ -273,6 +273,15 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                     listState = listState,
                     onPlay = { playAt(it) },
                     onToggleFav = { Repo.prefs.toggleFavorite(pid, "live", it.id) },
+                    onAlert = { title ->
+                        val added = Repo.prefs.addTopic(com.streambox.app.data.Topic(label = title, query = title))
+                        if (added) com.streambox.app.data.Alerts.scanNow(ctx)
+                        android.widget.Toast.makeText(
+                            ctx,
+                            if (added) "You'll be notified 15 min before \"$title\" airs" else "Already on your alert list",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    },
                 )
                 s.grid -> LazyVerticalGrid(
                     state = gridState,
