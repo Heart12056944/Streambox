@@ -93,6 +93,7 @@ object TopicPresets {
     val events = listOf(
         "NHL games" to "NHL Hockey",
         "IIHF World Juniors" to "World Junior",
+        "AHL games" to "AHL|American Hockey League|FloHockey AHL",
         "Hockey Night in Canada" to "Hockey Night in Canada",
         "4 Nations / Olympic hockey" to "Olympic Hockey|4 Nations",
         "NFL" to "NFL Football",
@@ -120,7 +121,7 @@ object TopicPresets {
      * Teams as label → query. A team matches on its full name, or on "LEAGUE nickname" /
      * "sport nickname", so generic nicknames ("Jets", "Kings") don't catch other sports.
      */
-    private fun league(name: String, code: String, sport: String, teams: List<Pair<String, String>>) =
+    private fun league(name: String, code: String, sport: String?, teams: List<Pair<String, String>>) =
         TeamLeague(name, teams.map { (city, nick) ->
             val full = if (city.isEmpty()) nick else "$city $nick"
             val cityAscii = city.replace("é", "e")
@@ -128,13 +129,13 @@ object TopicPresets {
                 full,
                 if (cityAscii != city) "$cityAscii $nick" else null,
                 "$code $nick",
-                "$sport $nick",
+                sport?.let { "$it $nick" },
             )
             full to alts.joinToString("|")
         })
 
     val teamLeagues: List<TeamLeague> = listOf(
-        league("NHL", "NHL", "Hockey", listOf(
+        league("NHL", "NHL", null, listOf(
             "Anaheim" to "Ducks", "Boston" to "Bruins", "Buffalo" to "Sabres", "Calgary" to "Flames",
             "Carolina" to "Hurricanes", "Chicago" to "Blackhawks", "Colorado" to "Avalanche",
             "Columbus" to "Blue Jackets", "Dallas" to "Stars", "Detroit" to "Red Wings",
@@ -146,6 +147,16 @@ object TopicPresets {
             "Tampa Bay" to "Lightning", "Toronto" to "Maple Leafs", "Utah" to "Mammoth",
             "Vancouver" to "Canucks", "Vegas" to "Golden Knights", "Washington" to "Capitals",
             "Winnipeg" to "Jets",
+        )),
+        league("AHL", "AHL", null, listOf(
+            "Abbotsford" to "Canucks", "Bakersfield" to "Condors", "Belleville" to "Senators", "Calgary" to "Wranglers",
+            "Charlotte" to "Checkers", "Chicago" to "Wolves", "Cleveland" to "Monsters", "Coachella Valley" to "Firebirds",
+            "Colorado" to "Eagles", "Grand Rapids" to "Griffins", "Hamilton" to "Hammers", "Hartford" to "Wolf Pack",
+            "Henderson" to "Silver Knights", "Hershey" to "Bears", "Iowa" to "Wild", "Laval" to "Rocket",
+            "Lehigh Valley" to "Phantoms", "Manitoba" to "Moose", "Milwaukee" to "Admirals", "Ontario" to "Reign",
+            "Providence" to "Bruins", "Rochester" to "Americans", "Rockford" to "IceHogs", "San Diego" to "Gulls",
+            "San Jose" to "Barracuda", "Springfield" to "Thunderbirds", "Syracuse" to "Crunch", "Texas" to "Stars",
+            "Toronto" to "Marlies", "Tucson" to "Roadrunners", "Utica" to "Comets", "Wilkes-Barre/Scranton" to "Penguins",
         )),
         league("PWHL", "PWHL", "Hockey", listOf(
             "Boston" to "Fleet", "Minnesota" to "Frost", "Montréal" to "Victoire", "New York" to "Sirens",
