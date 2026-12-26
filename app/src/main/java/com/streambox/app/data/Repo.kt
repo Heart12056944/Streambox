@@ -48,6 +48,13 @@ fun fmtTime(epochSec: Long): String {
         .format(Instant.ofEpochSecond(epochSec))
 }
 
+/** Time plus this phone's time-zone abbreviation, e.g. "19:00 CET" or "7:00 PM PST". */
+fun fmtTimeZone(epochSec: Long): String {
+    val pattern = if (Repo.prefs.use24h) "HH:mm z" else "h:mm a z"
+    return DateTimeFormatter.ofPattern(pattern).withZone(ZoneId.systemDefault())
+        .format(Instant.ofEpochSecond(epochSec))
+}
+
 fun fmtDate(epochSec: Long, pattern: String = "MMM d, yyyy"): String =
     DateTimeFormatter.ofPattern(pattern).withZone(ZoneId.systemDefault())
         .format(Instant.ofEpochSecond(epochSec))

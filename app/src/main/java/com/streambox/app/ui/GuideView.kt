@@ -113,7 +113,11 @@ fun EpgGuide(
                     var t = winStart
                     while (t < winEnd) {
                         val local = java.time.Instant.ofEpochSecond(t).atZone(java.time.ZoneId.systemDefault())
-                        val label = if ((local.hour == 0 && local.minute == 0) || t == winStart) "${fmtDate(t, "EEE")} ${fmtTime(t)}" else fmtTime(t)
+                        val label = when {
+                            t == winStart -> "${fmtDate(t, "EEE")} ${com.streambox.app.data.fmtTimeZone(t)}"
+                            local.hour == 0 && local.minute == 0 -> "${fmtDate(t, "EEE")} ${fmtTime(t)}"
+                            else -> fmtTime(t)
+                        }
                         Text(
                             label, color = Pal.Muted, fontSize = 13.sp,
                             modifier = Modifier.align(Alignment.CenterStart).offset(x = xOf(t, winStart) + 6.dp),
@@ -164,7 +168,7 @@ fun EpgGuide(
             text = {
                 Column {
                     Text(
-                        "${ch?.name ?: ""} · ${fmtDate(e.start, "EEE MMM d")} · ${fmtTime(e.start)} – ${fmtTime(e.end)}",
+                        "${ch?.name ?: ""} · ${fmtDate(e.start, "EEE MMM d")} · ${fmtTime(e.start)} – ${com.streambox.app.data.fmtTimeZone(e.end)}",
                         color = Pal.Blue, fontSize = 14.sp,
                     )
                     if (e.description.isNotBlank()) {

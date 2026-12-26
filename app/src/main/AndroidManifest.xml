@@ -34,12 +34,20 @@
 
         <activity
             android:name=".player.PlayerActivity"
-            android:exported="false"
+            android:exported="true"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden|navigation"
-            android:theme="@style/Theme.Streambox.Player" />
+            android:theme="@style/Theme.Streambox.Player">
+            <!-- Deep links from watch-alert notifications: streambox://watch?... -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="streambox" android:host="watch" />
+            </intent-filter>
+        </activity>
 
         <receiver android:name=".data.AlertReceiver" android:exported="false" />
         <receiver android:name=".data.AlertBootReceiver" android:exported="true">

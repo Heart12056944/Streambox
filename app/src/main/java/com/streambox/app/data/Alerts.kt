@@ -484,20 +484,24 @@ object AlertAlarms {
             }
         )
         val mins = ((m.start - nowSec()) / 60).coerceAtLeast(0)
-        val whenText = if (mins <= 0) "Starting now" else "Starts in $mins min (${fmtTime(m.start)})"
+        val whenText = if (mins <= 0) "Starting now (${fmtTimeZone(m.start)})" else "Starts in $mins min (${fmtTimeZone(m.start)})"
         val names = m.channels.map { it.name }
         val onText = "On " + names.take(4).joinToString(", ") + if (names.size > 4) " +${names.size - 4} more" else ""
-        val ids = ArrayList(m.channels.map { it.streamId })
 
-        fun watchIntent(first: Int, code: Int): PendingIntent = PendingIntent.getActivity(
-            ctx, code,
-            Intent(ctx, MainActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                .putExtra(MainActivity.EXTRA_PID, m.pid)
-                .putStringArrayListExtra(MainActivity.EXTRA_STREAMS, ids)
-                .putExtra(MainActivity.EXTRA_INDEX, first),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        // Deep link straight into the player (streambox://watch?key=…&i=…), with the app's home
+        // screen underneath so Back lands in Streambox rather than leaving it.
+        fun watchIntent(first: Int, code: Int): PendingIntent {
+            val uri = android.net.Uri.Builder().scheme("streambox").authority("watch")
+                .appendQueryParameter("key", m.key)
+                .appendQueryParameter("i", first.toString())
+                .build()
+            val player = Intent(Intent.ACTION_VIEW, uri, ctx, com.streambox.app.player.PlayerActivity::class.java)
+            val home = Intent(ctx, MainActivity::class.java)
+            return androidx.core.app.TaskStackBuilder.create(ctx)
+                .addNextIntent(home)
+                .addNextIntent(player)
+                .getPendingIntent(code, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)!!
+        }
 
         val base = m.key.hashCode()
         val b = NotificationCompat.Builder(ctx, "alerts")

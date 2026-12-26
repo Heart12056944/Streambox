@@ -47,6 +47,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        loadDeepLink(intent)
         if (PlayQueue.items.isEmpty()) { finish(); return } // process was restarted; nothing to play
         applyOrientation()
 
@@ -88,6 +89,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        loadDeepLink(intent)
         if (::controller.isInitialized) controller.loadQueue()
     }
 
@@ -101,6 +103,35 @@ class PlayerActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         applyOrientation()
+    }
+
+    /**
+     * streambox://watch?key=<alert>&i=<n> — plays the channels of a saved alert.
+     * streambox://watch?pid=<profile>&id=<stream>  — plays one live channel.
+     * Everything needed is stored on the phone, so this works even if the app wasn't running.
+     */
+    private fun loadDeepLink(i: Intent?) {
+        val uri = i?.data ?: return
+        if (uri.scheme != "streambox" || uri.host != "watch") return
+        val prefs = Repo.prefs
+        val fmt = prefs.liveFormat
+        val key = uri.getQueryParameter("key")
+        if (key != null) {
+            val m = (prefs.alertMatches.value + prefs.eventAlerts.value).firstOrNull { it.key == key } ?: return
+            val client = Repo.client(m.pid) ?: return
+            PlayQueue.pid = m.pid
+            PlayQueue.items = m.channels.map {
+                PlayItem("live", it.streamId, it.name, it.icon, client.liveUrl(it.streamId, fmt), favType = "live")
+            }
+            PlayQueue.index = (uri.getQueryParameter("i")?.toIntOrNull() ?: 0).coerceIn(0, (PlayQueue.items.size - 1).coerceAtLeast(0))
+            return
+        }
+        val pid = uri.getQueryParameter("pid") ?: return
+        val id = uri.getQueryParameter("id") ?: return
+        val client = Repo.client(pid) ?: return
+        PlayQueue.pid = pid
+        PlayQueue.items = listOf(PlayItem("live", id, uri.getQueryParameter("name") ?: "Live TV", null, client.liveUrl(id, fmt), favType = "live"))
+        PlayQueue.index = 0
     }
 
     private fun pipSupported() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)

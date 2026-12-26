@@ -227,6 +227,9 @@ private fun Banner(text: String, action: String, onClick: () -> Unit) {
     }
 }
 
+private fun zoneShort(epoch: Long): String =
+    java.time.format.DateTimeFormatter.ofPattern("z").withZone(ZoneId.systemDefault()).format(Instant.ofEpochSecond(epoch))
+
 private fun dayLabel(epoch: Long): String {
     val d = Instant.ofEpochSecond(epoch).atZone(ZoneId.systemDefault()).toLocalDate()
     val today = LocalDate.now()
@@ -256,6 +259,7 @@ private fun MatchRow(m: AlertMatch, pid: String) {
             Column(Modifier.width(78.dp)) {
                 Text(if (live) "ON NOW" else dayLabel(m.start), color = if (live) Pal.Red else Pal.Muted, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 Text(fmtTime(m.start), color = Pal.Blue, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text(zoneShort(m.start), color = Pal.Muted, fontSize = 11.sp)
             }
             Column(Modifier.weight(1f)) {
                 Text(m.title, color = Color.White, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
