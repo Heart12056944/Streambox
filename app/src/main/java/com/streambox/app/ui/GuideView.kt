@@ -4,7 +4,9 @@ package com.streambox.app.ui
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.style.TextAlign
+import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -174,8 +176,9 @@ private fun GuideRow(
     onDetail: (EpgEntry) -> Unit,
 ) {
     val hasEpg = !ch.epgChannelId.isNullOrBlank()
-    val epg by produceState(if (hasEpg) client.cachedEpg(ch.id) else emptyList(), ch.id) {
-        if (value == null) value = client.shortEpg(ch.id)
+    val density = LocalDensity.current
+    val epg by produceState(if (hasEpg) client.cachedGuide(ch.id) else emptyList(), ch.id) {
+        if (value == null) value = client.guideEpg(ch.id)
     }
 
     Row(Modifier.fillMaxWidth().height(ROW_HEIGHT)) {
@@ -196,7 +199,10 @@ private fun GuideRow(
                         Icon(Icons.Filled.Favorite, null, tint = Pal.Pink, modifier = Modifier.size(11.dp))
                         Spacer(Modifier.width(3.dp))
                     }
-                    Text(ch.name, color = Color.White, fontSize = 11.sp, maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
+                    Text(
+                        ch.name, color = Color.White, fontSize = 11.sp, lineHeight = 12.sp,
+                        maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                    )
                 }
             }
         }
@@ -225,6 +231,9 @@ private fun GuideRow(
                         val s = maxOf(e.start, winStart)
                         val en = minOf(e.end, winEnd)
                         val onNow = e.start <= now && e.end > now
+                        val startPx = with(density) { xOf(s, winStart).toPx() }
+                        val widthPx = with(density) { (xOf(en, winStart) - xOf(s, winStart)).toPx() }
+                        val minLabelPx = with(density) { 96.dp.toPx() }
                         Box(
                             Modifier
                                 .offset(x = xOf(s, winStart))
@@ -236,13 +245,21 @@ private fun GuideRow(
                                 .clickable { if (onNow) onPlay() else onDetail(e) }
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                         ) {
-                            Column {
+                            // Keep the title in view when the programme began off-screen to the left.
+                            Column(
+                                Modifier
+                                    .offset {
+                                        val stick = (h.value - startPx).coerceIn(0f, (widthPx - minLabelPx).coerceAtLeast(0f))
+                                        IntOffset(stick.roundToInt(), 0)
+                                    }
+                                    .widthIn(max = 300.dp)
+                            ) {
                                 Text(
                                     e.title,
                                     color = if (onNow) Pal.Blue else Color.White,
                                     fontSize = 14.sp,
                                     fontWeight = if (onNow) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
+                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
                                     "${fmtTime(e.start)} – ${fmtTime(e.end)}",

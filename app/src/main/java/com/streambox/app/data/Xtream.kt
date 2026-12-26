@@ -296,6 +296,33 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
         }
     }
 
+    private val guideCache = ConcurrentHashMap<String, List<EpgEntry>>()
+
+    fun cachedGuide(streamId: String): List<EpgEntry>? =
+        guideCache[streamId]?.takeIf { it.isEmpty() || it.last().end > nowSec() + 6 * 3600 }
+
+    /**
+     * Schedule for the guide grid: the channel's full table (usually days ahead), trimmed to the
+     * next ~30 hours. Falls back to the short EPG when the panel doesn't offer the full table.
+     */
+    suspend fun guideEpg(streamId: String): List<EpgEntry> {
+        cachedGuide(streamId)?.let { return it }
+        val now = nowSec()
+        val full = epgGate.withPermit {
+            try {
+                parseEpg(call("action" to "get_simple_data_table", "stream_id" to streamId))
+                    .filter { it.end > now - 3600 && it.start < now + 30 * 3600 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                emptyList()
+            }
+        }
+        val result = if (full.any { it.end > now }) full else shortEpg(streamId)
+        guideCache[streamId] = result
+        return result
+    }
+
     /** Full EPG including the past (used for catch-up). */
     suspend fun fullEpg(streamId: String): List<EpgEntry> {
         if (serverTimezone == null) runCatching { account() }
