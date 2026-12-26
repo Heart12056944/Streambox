@@ -240,6 +240,23 @@ class Prefs(context: Context) {
         _scanStatus.value = s
     }
 
+    private val _events = MutableStateFlow(
+        runCatching { json.decodeFromString<List<AlertMatch>>(sp.getString("event_alerts", "[]") ?: "[]") }
+            .getOrDefault(emptyList()).filter { it.end > System.currentTimeMillis() / 1000 }
+    )
+    /** Single programmes saved with the heart in the guide. */
+    val eventAlerts: StateFlow<List<AlertMatch>> = _events
+
+    private fun saveEvents(list: List<AlertMatch>) {
+        val now = System.currentTimeMillis() / 1000
+        val kept = list.filter { it.end > now }
+        sp.edit().putString("event_alerts", json.encodeToString(kept)).apply()
+        _events.value = kept
+    }
+
+    fun addEventAlert(m: AlertMatch) = saveEvents(_events.value.filterNot { it.key == m.key } + m)
+    fun removeEventAlert(key: String) = saveEvents(_events.value.filterNot { it.key == key })
+
     fun wasNotified(key: String): Boolean = sp.getStringSet("notified", emptySet())?.contains(key) == true
 
     fun markNotified(key: String) {

@@ -231,8 +231,11 @@ object Alerts {
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(PERIODIC, policy, req)
     }
 
-    fun scanNow(ctx: Context) {
-        val req = OneTimeWorkRequestBuilder<EpgScanWorker>().setConstraints(constraints()).build()
+    /** [guide] = also run when there are no topics, just to refresh the saved guide. */
+    fun scanNow(ctx: Context, guide: Boolean = false) {
+        val req = OneTimeWorkRequestBuilder<EpgScanWorker>()
+            .setInputData(androidx.work.workDataOf("guide" to guide))
+            .setConstraints(constraints()).build()
         WorkManager.getInstance(ctx).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, req)
     }
 
@@ -256,7 +259,7 @@ object Alerts {
 
 class EpgScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
-        AlertScanner.scan(applicationContext)
+        AlertScanner.scan(applicationContext, inputData.getBoolean("guide", false))
         return Result.success()
     }
 }
@@ -266,10 +269,10 @@ class EpgScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
 object AlertScanner {
     private const val HORIZON_HOURS = 36
 
-    suspend fun scan(ctx: Context) {
+    suspend fun scan(ctx: Context, refreshGuide: Boolean = false) {
         val prefs = Repo.prefs
         val topics = prefs.topics.value.filter { it.enabled }
-        if (topics.isEmpty()) {
+        if (topics.isEmpty() && !refreshGuide) {
             prefs.setAlertMatches(emptyList())
             prefs.setScanStatus(ScanStatus(System.currentTimeMillis(), true, "No topics turned on"))
             return
@@ -307,18 +310,23 @@ object AlertScanner {
                     ?: AlertMatch(key, p.id, topic.id, topic.label, title, start, end, merged)
             }
 
+            val saved = GuideCache.writer(ctx, p.id)
             try {
                 var programmes = 0
                 readXmltv(client.xmltvUrl()) { channel, title, start, end ->
                     programmes++
+                    if (end > now - 3600 && start < horizon) saved.add(channel, start, end, title)
                     val topic = topics.firstOrNull { it.matches(title) } ?: return@readXmltv
                     add(topic, title, start, end, byEpg[channel.lowercase()] ?: emptyList())
                 }
                 if (programmes == 0) throw IOException("the full guide was empty")
+                saved.commit()
                 anyOk = true
             } catch (e: CancellationException) {
+                saved.abort()
                 throw e
             } catch (e: Exception) {
+                saved.abort()
                 // Fall back to the per-channel guide for favourite channels.
                 val favStreams = streams.filter { it.id in favs }
                 for (s in favStreams) {
@@ -345,7 +353,7 @@ object AlertScanner {
                 message = notes.joinToString("\n").ifBlank { null },
             )
         )
-        AlertAlarms.schedule(ctx, matches)
+        AlertAlarms.schedule(ctx, matches + prefs.eventAlerts.value)
     }
 
     /** Streams the provider's XMLTV guide (often 50–200 MB) without holding it in memory. */
@@ -416,6 +424,10 @@ object AlertScanner {
 
 // ---------- Alarms & notifications ----------
 
+const val EVENT_TOPIC = "event"
+
+fun eventKey(pid: String, streamId: String, start: Long) = "$pid|event|$streamId|$start"
+
 object AlertAlarms {
     const val MINUTES_BEFORE = 15
 
@@ -437,6 +449,30 @@ object AlertAlarms {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
             }
         }
+    }
+
+    fun cancel(ctx: Context, key: String) {
+        val pi = PendingIntent.getBroadcast(
+            ctx, key.hashCode(), Intent(ctx, AlertReceiver::class.java),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+        ) ?: return
+        ctx.getSystemService(AlarmManager::class.java).cancel(pi)
+    }
+
+    /** Heart on a guide programme: notify for just this one airing. Returns true if now added. */
+    fun toggleEvent(ctx: Context, pid: String, ch: LiveStream, e: EpgEntry): Boolean {
+        val key = eventKey(pid, ch.id, e.start)
+        val existing = Repo.prefs.eventAlerts.value.any { it.key == key }
+        if (existing) {
+            Repo.prefs.removeEventAlert(key)
+            cancel(ctx, key)
+            return false
+        }
+        val m = AlertMatch(key, pid, EVENT_TOPIC, "Saved from the guide", e.title, e.start, e.end,
+            listOf(ChannelRef(ch.id, ch.name, ch.icon)))
+        Repo.prefs.addEventAlert(m)
+        schedule(ctx, listOf(m))
+        return true
     }
 
     fun notify(ctx: Context, m: AlertMatch) {
@@ -488,8 +524,8 @@ class AlertReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val key = intent.getStringExtra("key") ?: return
         val prefs = Repo.prefs
-        val m = prefs.alertMatches.value.firstOrNull { it.key == key } ?: return
-        if (prefs.topics.value.none { it.id == m.topicId && it.enabled }) return
+        val m = (prefs.alertMatches.value + prefs.eventAlerts.value).firstOrNull { it.key == key } ?: return
+        if (m.topicId != EVENT_TOPIC && prefs.topics.value.none { it.id == m.topicId && it.enabled }) return
         if (prefs.wasNotified(key)) return
         prefs.markNotified(key)
         AlertAlarms.notify(ctx, m)
@@ -499,7 +535,7 @@ class AlertReceiver : BroadcastReceiver() {
 /** Alarms are wiped on reboot and app updates: put them back and refresh the guide. */
 class AlertBootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        AlertAlarms.schedule(ctx, Repo.prefs.alertMatches.value)
+        AlertAlarms.schedule(ctx, Repo.prefs.alertMatches.value + Repo.prefs.eventAlerts.value)
         if (Repo.prefs.topics.value.any { it.enabled }) Alerts.scanNow(ctx)
     }
 }

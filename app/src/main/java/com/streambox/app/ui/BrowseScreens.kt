@@ -279,6 +279,7 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                     if (catId == CAT_FAV && s.query.isBlank()) "Long-press a channel to add it to favourites." else null,
                 )
                 s.guide -> EpgGuide(
+                    pid = pid,
                     channels = shown,
                     client = client,
                     favs = favs,

@@ -86,7 +86,9 @@ fun HomeScreen(
                 }
             },
             actions = {
-                val alertCount = Repo.prefs.alertMatches.collectAsState().value.count { it.pid == pid && it.end > com.streambox.app.data.nowSec() }
+                val topicHits = Repo.prefs.alertMatches.collectAsState().value
+                val savedHits = Repo.prefs.eventAlerts.collectAsState().value
+                val alertCount = (topicHits + savedHits).count { it.pid == pid && it.end > com.streambox.app.data.nowSec() }
                 IconButton(onClick = onAlerts) {
                     BadgedBox(badge = { if (alertCount > 0) Badge(containerColor = Pal.Red) { Text("$alertCount") } }) {
                         Icon(Icons.Filled.Notifications, "Watch alerts", tint = Color.White)

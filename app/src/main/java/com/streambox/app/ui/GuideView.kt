@@ -17,6 +17,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.ui.platform.LocalContext
+import com.streambox.app.data.AlertAlarms
+import com.streambox.app.data.Alerts
+import com.streambox.app.data.GuideCache
+import com.streambox.app.data.Repo
+import com.streambox.app.data.eventKey
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -52,6 +59,7 @@ private fun xOf(t: Long, winStart: Long): Dp = ((t - winStart) / 60f * DP_PER_MI
  */
 @Composable
 fun EpgGuide(
+    pid: String,
     channels: List<LiveStream>,
     client: XtreamClient,
     favs: Set<String>,
@@ -71,6 +79,21 @@ fun EpgGuide(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var detail by remember { mutableStateOf<Pair<Int, EpgEntry>?>(null) }
+    val ctx = LocalContext.current
+    val askNotifications = rememberNotificationAsk()
+
+    // The saved full guide (from the alerts download) reaches further ahead than per-channel requests.
+    val guideVersion by GuideCache.version.collectAsState()
+    val epgIds = remember(channels) { channels.mapNotNull { it.epgChannelId?.lowercase() }.toSet() }
+    val saved by produceState<Map<String, List<EpgEntry>>?>(null, epgIds, guideVersion) {
+        value = GuideCache.load(ctx, pid, epgIds)
+    }
+    LaunchedEffect(pid) {
+        val age = GuideCache.ageHours(ctx, pid)
+        if (age == null || age >= 10) Alerts.scanNow(ctx, guide = true)
+    }
+    val events by Repo.prefs.eventAlerts.collectAsState()
+    val eventKeys = remember(events) { events.map { it.key }.toSet() }
 
     fun nowOffsetPx() = with(density) { (xOf(nowSec(), winStart) - 40.dp).roundToPx().coerceAtLeast(0) }
     LaunchedEffect(Unit) { h.scrollTo(nowOffsetPx()) }
@@ -107,6 +130,18 @@ fun EpgGuide(
                 GuideRow(
                     ch = ch,
                     client = client,
+                    saved = if (saved == null) null else saved!![ch.epgChannelId?.lowercase()].orEmpty(),
+                    eventKey = { e -> eventKey(pid, ch.id, e.start) },
+                    eventKeys = eventKeys,
+                    onToggleEvent = { e ->
+                        val added = AlertAlarms.toggleEvent(ctx, pid, ch, e)
+                        if (added) askNotifications()
+                        android.widget.Toast.makeText(
+                            ctx,
+                            if (added) "You'll be notified 15 min before ${e.title}" else "Removed from your alerts",
+                            android.widget.Toast.LENGTH_SHORT,
+                        ).show()
+                    },
                     fav = ch.id in favs,
                     h = h,
                     winStart = winStart,
@@ -165,6 +200,10 @@ private fun BoxScope.NowLine(now: Long, winStart: Long) {
 private fun GuideRow(
     ch: LiveStream,
     client: XtreamClient,
+    saved: List<EpgEntry>?,          // null = saved guide still loading
+    eventKey: (EpgEntry) -> String,
+    eventKeys: Set<String>,
+    onToggleEvent: (EpgEntry) -> Unit,
     fav: Boolean,
     h: ScrollState,
     winStart: Long,
@@ -177,7 +216,13 @@ private fun GuideRow(
 ) {
     val hasEpg = !ch.epgChannelId.isNullOrBlank()
     val density = LocalDensity.current
-    val epg by produceState(if (hasEpg) client.cachedGuide(ch.id) else emptyList(), ch.id) {
+    val epg by produceState(
+        if (!hasEpg) emptyList() else saved?.takeIf { it.isNotEmpty() } ?: client.cachedGuide(ch.id),
+        ch.id, saved,
+    ) {
+        if (!hasEpg) return@produceState
+        if (!saved.isNullOrEmpty()) { value = saved; return@produceState }
+        if (saved == null) return@produceState // wait for the saved guide before asking the server
         if (value == null) value = client.guideEpg(ch.id)
     }
 
@@ -246,8 +291,20 @@ private fun GuideRow(
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                         ) {
                             // Keep the title in view when the programme began off-screen to the left.
+                            if (e.start > now && widthPx >= minLabelPx * 0.75f) {
+                                val on = eventKey(e) in eventKeys
+                                Icon(
+                                    if (on) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                    if (on) "Remove alert for ${e.title}" else "Alert me for ${e.title}",
+                                    tint = if (on) Pal.Pink else Color(0xFF8A8A8A),
+                                    modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
+                                        .clip(RoundedCornerShape(50)).clickable { onToggleEvent(e) }
+                                        .padding(4.dp).size(16.dp),
+                                )
+                            }
                             Column(
                                 Modifier
+                                    .padding(end = if (e.start > now) 18.dp else 0.dp)
                                     .offset {
                                         val stick = (h.value - startPx).coerceIn(0f, (widthPx - minLabelPx).coerceAtLeast(0f))
                                         IntOffset(stick.roundToInt(), 0)

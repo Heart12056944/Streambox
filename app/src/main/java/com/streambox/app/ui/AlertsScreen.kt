@@ -53,6 +53,7 @@ fun AlertsScreen(pid: String, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val topics by Repo.prefs.topics.collectAsState()
     val matches by Repo.prefs.alertMatches.collectAsState()
+    val events by Repo.prefs.eventAlerts.collectAsState()
     val status by Repo.prefs.scanStatus.collectAsState()
     val scanState by remember { Alerts.scanState(ctx) }.collectAsState(initial = null)
     var adding by remember { mutableStateOf(false) }
@@ -69,7 +70,10 @@ fun AlertsScreen(pid: String, onBack: () -> Unit) {
 
     val now = nowSec()
     val enabledIds = topics.filter { it.enabled }.map { it.id }.toSet()
-    val upcoming = matches.filter { it.pid == pid && it.end > now && it.topicId in enabledIds }
+    val upcoming = (matches.filter { it.topicId in enabledIds } + events)
+        .filter { it.pid == pid && it.end > now }
+        .distinctBy { it.key }
+        .sortedBy { it.start }
 
     fun addTopic(t: Topic) {
         if (Repo.prefs.addTopic(t)) Alerts.scanNow(ctx)
@@ -163,11 +167,15 @@ fun AlertsScreen(pid: String, onBack: () -> Unit) {
                     status.message?.let { Text(it, color = if (status.ok) Pal.Muted else Pal.Red, fontSize = 13.sp) }
                 }
             }
-            if (upcoming.isEmpty() && topics.isNotEmpty()) item {
+            if (upcoming.isEmpty() && (topics.isNotEmpty() || events.isNotEmpty())) item {
                 Text("Nothing matching your topics in the next 36 hours.", color = Pal.Muted, fontSize = 14.sp,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp))
             }
             items(upcoming, key = { it.key }) { m -> MatchRow(m, pid) }
+            if (events.any { it.pid == pid }) item {
+                Text("Programmes you saved with the heart in the guide show as \"Saved from the guide\". Tap the heart there again to remove one.",
+                    color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+            }
 
             // ----- Settings -----
             item { SectionHeader("Options") }
