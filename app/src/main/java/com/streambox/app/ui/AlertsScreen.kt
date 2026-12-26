@@ -266,7 +266,7 @@ private fun MatchRow(m: AlertMatch, pid: String) {
 @Composable
 private fun AddTopicDialog(onDismiss: () -> Unit, onAdd: (Topic) -> Unit) {
     var text by remember { mutableStateOf("") }
-    var showTeams by remember { mutableStateOf(false) }
+    var openLeague by remember { mutableStateOf<String?>(null) }
     val existing = Repo.prefs.topics.collectAsState().value.map { it.query.lowercase() }.toSet()
 
     Dialog(onDismissRequest = onDismiss) {
@@ -294,7 +294,7 @@ private fun AddTopicDialog(onDismiss: () -> Unit, onAdd: (Topic) -> Unit) {
                     ) { Text("Add") }
                 }
                 Text(
-                    "Matches programme titles that contain all of these words.",
+                    "Anything works: a show, a team from any sport, a league or an event. Matches programme titles that contain all of these words.",
                     color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, bottom = 8.dp),
                 )
 
@@ -304,16 +304,23 @@ private fun AddTopicDialog(onDismiss: () -> Unit, onAdd: (Topic) -> Unit) {
                         PresetRow(label, query.lowercase() in existing) { onAdd(Topic(label = label, query = query)) }
                     }
                     item {
-                        Row(
-                            Modifier.fillMaxWidth().clickable { showTeams = !showTeams }.padding(vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("NHL teams", color = Pal.Red, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                            Icon(if (showTeams) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Pal.Red)
-                        }
+                        Text("Teams", color = Pal.Red, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp, bottom = 2.dp))
                     }
-                    if (showTeams) items(TopicPresets.nhlTeams) { (label, query) ->
-                        PresetRow(label, query.lowercase() in existing) { onAdd(Topic(label = label, query = query)) }
+                    TopicPresets.teamLeagues.forEach { lg ->
+                        item(key = "league_${lg.name}") {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { openLeague = if (openLeague == lg.name) null else lg.name }.padding(vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("${lg.name} teams", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                Icon(if (openLeague == lg.name) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = Pal.Muted)
+                            }
+                        }
+                        if (openLeague == lg.name) items(lg.teams, key = { "${lg.name}_${it.first}" }) { (label, query) ->
+                            Box(Modifier.padding(start = 12.dp)) {
+                                PresetRow(label, query.lowercase() in existing) { onAdd(Topic(label = label, query = query)) }
+                            }
+                        }
                     }
                 }
                 TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("Close") }

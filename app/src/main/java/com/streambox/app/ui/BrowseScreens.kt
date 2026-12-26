@@ -4,6 +4,7 @@ package com.streambox.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -51,6 +52,15 @@ import com.streambox.app.data.fmtTime
 import com.streambox.app.data.nowSec
 import com.streambox.app.player.PlayItem
 import com.streambox.app.player.play
+
+/** Long-press or heart tap: add or remove a favourite, and say which happened. */
+private fun toggleFav(ctx: android.content.Context, pid: String, type: String, id: String, name: String) {
+    val wasFav = id in Repo.prefs.favorites(pid, type)
+    Repo.prefs.toggleFavorite(pid, type, id)
+    android.widget.Toast.makeText(
+        ctx, if (wasFav) "Removed $name from favourites" else "Added $name to favourites", android.widget.Toast.LENGTH_SHORT,
+    ).show()
+}
 
 const val CAT_ALL = "all"
 const val CAT_FAV = "fav"
@@ -274,7 +284,7 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                     favs = favs,
                     listState = listState,
                     onPlay = { playAt(it) },
-                    onToggleFav = { Repo.prefs.toggleFavorite(pid, "live", it.id) },
+                    onToggleFav = { toggleFav(ctx, pid, "live", it.id, it.name) },
                     onAlert = { title ->
                         val added = Repo.prefs.addTopic(com.streambox.app.data.Topic(label = title, query = title))
                         if (added) com.streambox.app.data.Alerts.scanNow(ctx)
@@ -293,12 +303,12 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
-                        ChannelTile(ch, client, ch.id in favs, { playAt(i) }) { Repo.prefs.toggleFavorite(pid, "live", ch.id) }
+                        ChannelTile(ch, client, ch.id in favs, { playAt(i) }) { toggleFav(ctx, pid, "live", ch.id, ch.name) }
                     }
                 }
                 else -> LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
                     itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
-                        ChannelRow(ch, client, ch.id in favs, { playAt(i) }) { Repo.prefs.toggleFavorite(pid, "live", ch.id) }
+                        ChannelRow(ch, client, ch.id in favs, { playAt(i) }) { toggleFav(ctx, pid, "live", ch.id, ch.name) }
                     }
                 }
             }
@@ -315,10 +325,11 @@ private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, onCli
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(ch.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium,
-                        maxLines = 1, modifier = Modifier.weight(1f, fill = false).androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE))
+                        maxLines = 1, modifier = Modifier.weight(1f, fill = false).basicMarquee(iterations = Int.MAX_VALUE))
                     if (fav) {
                         Spacer(Modifier.width(6.dp))
-                        Icon(Icons.Filled.Favorite, "Favourite", tint = Pal.Pink, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Favorite, "Remove from favourites", tint = Pal.Pink,
+                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onLong).padding(4.dp).size(18.dp))
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -334,10 +345,11 @@ private fun ChannelTile(ch: LiveStream, client: XtreamClient, fav: Boolean, onCl
         Column(Modifier.padding(12.dp)) {
             Box {
                 NetImage(ch.icon, Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(6.dp)))
-                if (fav) Icon(Icons.Filled.Favorite, null, tint = Pal.Pink, modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).size(18.dp))
+                if (fav) Icon(Icons.Filled.Favorite, "Remove from favourites", tint = Pal.Pink,
+                    modifier = Modifier.align(Alignment.TopEnd).clip(RoundedCornerShape(50)).background(Color(0x88000000)).clickable(onClick = onLong).padding(6.dp).size(18.dp))
             }
             Spacer(Modifier.height(8.dp))
-            Text(ch.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE))
+            Text(ch.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
             EpgLines(ch, client, max = 1)
         }
     }
@@ -365,7 +377,7 @@ private fun EpgLines(ch: LiveStream, client: XtreamClient, max: Int) {
                 fontSize = if (i == 0) 16.sp else 15.sp,
                 fontWeight = if (i == 0) FontWeight.Medium else FontWeight.Normal,
                 maxLines = 1,
-                modifier = Modifier.androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE),
+                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
             )
         }
     }
@@ -385,6 +397,7 @@ private data class Poster(
 @Composable
 fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> Unit, onOpen: (String) -> Unit) {
     val client = remember(pid) { Repo.client(pid) } ?: return
+    val ctx = LocalContext.current
     val loader = rememberLoader(pid, type, catId) {
         if (type == "movie") {
             client.vodStreams().map { Poster(it.id, it.name, it.icon, it.categoryId, it.rating, it.added) } to client.vodCategories()
@@ -432,12 +445,12 @@ fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> U
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
-                        PosterTile(p, p.id in favs, { onOpen(p.id) }) { Repo.prefs.toggleFavorite(pid, type, p.id) }
+                        PosterTile(p, p.id in favs, { onOpen(p.id) }) { toggleFav(ctx, pid, type, p.id, p.name) }
                     }
                 }
                 else -> LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
                     items(shown, key = { it.id }) { p ->
-                        PosterRow(p, p.id in favs, { onOpen(p.id) }) { Repo.prefs.toggleFavorite(pid, type, p.id) }
+                        PosterRow(p, p.id in favs, { onOpen(p.id) }) { toggleFav(ctx, pid, type, p.id, p.name) }
                     }
                 }
             }
@@ -457,7 +470,8 @@ private fun PosterTile(p: Poster, fav: Boolean, onClick: () -> Unit, onLong: () 
                     contentScale = ContentScale.Crop,
                     background = Pal.Card,
                 )
-                if (fav) Icon(Icons.Filled.Favorite, null, tint = Pal.Pink, modifier = Modifier.align(Alignment.TopEnd).padding(6.dp).size(18.dp))
+                if (fav) Icon(Icons.Filled.Favorite, "Remove from favourites", tint = Pal.Pink,
+                    modifier = Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(50)).background(Color(0x88000000)).clickable(onClick = onLong).padding(6.dp).size(18.dp))
                 RatingBadge(p.rating, Modifier.align(Alignment.BottomStart).padding(6.dp))
             }
             Spacer(Modifier.height(6.dp))
@@ -477,7 +491,7 @@ private fun PosterRow(p: Poster, fav: Boolean, onClick: () -> Unit, onLong: () -
                 Text(p.name, color = Color.White, fontSize = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 RatingBadge(p.rating, Modifier.padding(top = 4.dp))
             }
-            if (fav) Icon(Icons.Filled.Favorite, null, tint = Pal.Pink, modifier = Modifier.size(18.dp))
+            if (fav) IconButton(onClick = onLong) { Icon(Icons.Filled.Favorite, "Remove from favourites", tint = Pal.Pink) }
         }
     }
 }

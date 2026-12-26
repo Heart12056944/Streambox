@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -376,9 +377,9 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(item.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1, modifier = Modifier.androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE))
+                                    maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
                                 Text(subtitleFor(item, c.isLive, epg, pos, dur), color = Pal.Blue, fontSize = 16.sp,
-                                    maxLines = 1, modifier = Modifier.androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE))
+                                    maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
                             }
                             if (c.isLive && epg.isNotEmpty()) BarButton(Icons.Filled.Schedule, "Programme guide") { showGuide = true }
                             if (!c.isLive) BarButton(Icons.Filled.Replay10, "Back 10 seconds") { seekBy(-10_000) }

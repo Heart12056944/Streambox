@@ -4,6 +4,7 @@ package com.streambox.app.ui
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -195,7 +196,7 @@ private fun GuideRow(
                         Icon(Icons.Filled.Favorite, null, tint = Pal.Pink, modifier = Modifier.size(11.dp))
                         Spacer(Modifier.width(3.dp))
                     }
-                    Text(ch.name, color = Color.White, fontSize = 11.sp, maxLines = 1, modifier = Modifier.androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE))
+                    Text(ch.name, color = Color.White, fontSize = 11.sp, maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
                 }
             }
         }
@@ -241,7 +242,7 @@ private fun GuideRow(
                                     color = if (onNow) Pal.Blue else Color.White,
                                     fontSize = 14.sp,
                                     fontWeight = if (onNow) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1, modifier = Modifier.androidx.compose.foundation.basicMarquee(iterations = Int.MAX_VALUE),
+                                    maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
                                 )
                                 Text(
                                     "${fmtTime(e.start)} – ${fmtTime(e.end)}",

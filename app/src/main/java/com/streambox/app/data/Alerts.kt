@@ -104,28 +104,104 @@ object TopicPresets {
         "MLS" to "MLS Soccer",
         "UFC" to "UFC",
         "Formula 1" to "Formula 1|F1 Grand Prix",
+        "PWHL" to "PWHL",
+        "WNBA" to "WNBA Basketball",
+        "NCAA football" to "College Football",
+        "NCAA basketball" to "College Basketball",
+        "Tennis Grand Slams" to "Australian Open|French Open|Roland Garros|Wimbledon|US Open Tennis",
+        "Golf majors" to "Masters Tournament|PGA Championship|U.S. Open Golf|Open Championship",
+        "Boxing" to "Boxing",
+        "World Cup / international soccer" to "FIFA World Cup|World Cup Qualifier",
     )
 
-    private val nhl = listOf(
-        "Anaheim" to "Ducks", "Boston" to "Bruins", "Buffalo" to "Sabres", "Calgary" to "Flames",
-        "Carolina" to "Hurricanes", "Chicago" to "Blackhawks", "Colorado" to "Avalanche",
-        "Columbus" to "Blue Jackets", "Dallas" to "Stars", "Detroit" to "Red Wings",
-        "Edmonton" to "Oilers", "Florida" to "Panthers", "Los Angeles" to "Kings",
-        "Minnesota" to "Wild", "Montréal" to "Canadiens", "Nashville" to "Predators",
-        "New Jersey" to "Devils", "New York" to "Islanders", "New York" to "Rangers",
-        "Ottawa" to "Senators", "Philadelphia" to "Flyers", "Pittsburgh" to "Penguins",
-        "San Jose" to "Sharks", "Seattle" to "Kraken", "St. Louis" to "Blues",
-        "Tampa Bay" to "Lightning", "Toronto" to "Maple Leafs", "Utah" to "Mammoth",
-        "Vancouver" to "Canucks", "Vegas" to "Golden Knights", "Washington" to "Capitals",
-        "Winnipeg" to "Jets",
-    )
+    class TeamLeague(val name: String, val teams: List<Pair<String, String>>)
 
-    /** Full name, or "NHL"/"Hockey" plus the nickname, so "Jets" doesn't catch NFL games. */
-    val nhlTeams: List<Pair<String, String>> = nhl.map { (city, nick) ->
-        val full = "$city $nick"
-        val cityAscii = city.replace("é", "e")
-        full to "$full|$cityAscii $nick|NHL $nick|Hockey $nick"
-    }
+    /**
+     * Teams as label → query. A team matches on its full name, or on "LEAGUE nickname" /
+     * "sport nickname", so generic nicknames ("Jets", "Kings") don't catch other sports.
+     */
+    private fun league(name: String, code: String, sport: String, teams: List<Pair<String, String>>) =
+        TeamLeague(name, teams.map { (city, nick) ->
+            val full = if (city.isEmpty()) nick else "$city $nick"
+            val cityAscii = city.replace("é", "e")
+            val alts = listOfNotNull(
+                full,
+                if (cityAscii != city) "$cityAscii $nick" else null,
+                "$code $nick",
+                "$sport $nick",
+            )
+            full to alts.joinToString("|")
+        })
+
+    val teamLeagues: List<TeamLeague> = listOf(
+        league("NHL", "NHL", "Hockey", listOf(
+            "Anaheim" to "Ducks", "Boston" to "Bruins", "Buffalo" to "Sabres", "Calgary" to "Flames",
+            "Carolina" to "Hurricanes", "Chicago" to "Blackhawks", "Colorado" to "Avalanche",
+            "Columbus" to "Blue Jackets", "Dallas" to "Stars", "Detroit" to "Red Wings",
+            "Edmonton" to "Oilers", "Florida" to "Panthers", "Los Angeles" to "Kings",
+            "Minnesota" to "Wild", "Montréal" to "Canadiens", "Nashville" to "Predators",
+            "New Jersey" to "Devils", "New York" to "Islanders", "New York" to "Rangers",
+            "Ottawa" to "Senators", "Philadelphia" to "Flyers", "Pittsburgh" to "Penguins",
+            "San Jose" to "Sharks", "Seattle" to "Kraken", "St. Louis" to "Blues",
+            "Tampa Bay" to "Lightning", "Toronto" to "Maple Leafs", "Utah" to "Mammoth",
+            "Vancouver" to "Canucks", "Vegas" to "Golden Knights", "Washington" to "Capitals",
+            "Winnipeg" to "Jets",
+        )),
+        league("PWHL", "PWHL", "Hockey", listOf(
+            "Boston" to "Fleet", "Minnesota" to "Frost", "Montréal" to "Victoire", "New York" to "Sirens",
+            "Ottawa" to "Charge", "Seattle" to "Torrent", "Toronto" to "Sceptres", "Vancouver" to "Goldeneyes",
+        )),
+        league("NFL", "NFL", "Football", listOf(
+            "Arizona" to "Cardinals", "Atlanta" to "Falcons", "Baltimore" to "Ravens", "Buffalo" to "Bills",
+            "Carolina" to "Panthers", "Chicago" to "Bears", "Cincinnati" to "Bengals", "Cleveland" to "Browns",
+            "Dallas" to "Cowboys", "Denver" to "Broncos", "Detroit" to "Lions", "Green Bay" to "Packers",
+            "Houston" to "Texans", "Indianapolis" to "Colts", "Jacksonville" to "Jaguars", "Kansas City" to "Chiefs",
+            "Las Vegas" to "Raiders", "Los Angeles" to "Chargers", "Los Angeles" to "Rams", "Miami" to "Dolphins",
+            "Minnesota" to "Vikings", "New England" to "Patriots", "New Orleans" to "Saints", "New York" to "Giants",
+            "New York" to "Jets", "Philadelphia" to "Eagles", "Pittsburgh" to "Steelers", "San Francisco" to "49ers",
+            "Seattle" to "Seahawks", "Tampa Bay" to "Buccaneers", "Tennessee" to "Titans", "Washington" to "Commanders",
+        )),
+        league("CFL", "CFL", "Football", listOf(
+            "BC" to "Lions", "Calgary" to "Stampeders", "Edmonton" to "Elks", "Saskatchewan" to "Roughriders",
+            "Winnipeg" to "Blue Bombers", "Hamilton" to "Tiger-Cats", "Toronto" to "Argonauts",
+            "Ottawa" to "Redblacks", "Montréal" to "Alouettes",
+        )),
+        league("NBA", "NBA", "Basketball", listOf(
+            "Atlanta" to "Hawks", "Boston" to "Celtics", "Brooklyn" to "Nets", "Charlotte" to "Hornets",
+            "Chicago" to "Bulls", "Cleveland" to "Cavaliers", "Dallas" to "Mavericks", "Denver" to "Nuggets",
+            "Detroit" to "Pistons", "Golden State" to "Warriors", "Houston" to "Rockets", "Indiana" to "Pacers",
+            "LA" to "Clippers", "Los Angeles" to "Lakers", "Memphis" to "Grizzlies", "Miami" to "Heat",
+            "Milwaukee" to "Bucks", "Minnesota" to "Timberwolves", "New Orleans" to "Pelicans", "New York" to "Knicks",
+            "Oklahoma City" to "Thunder", "Orlando" to "Magic", "Philadelphia" to "76ers", "Phoenix" to "Suns",
+            "Portland" to "Trail Blazers", "Sacramento" to "Kings", "San Antonio" to "Spurs", "Toronto" to "Raptors",
+            "Utah" to "Jazz", "Washington" to "Wizards",
+        )),
+        league("WNBA", "WNBA", "Basketball", listOf(
+            "Atlanta" to "Dream", "Chicago" to "Sky", "Connecticut" to "Sun", "Dallas" to "Wings",
+            "Golden State" to "Valkyries", "Indiana" to "Fever", "Las Vegas" to "Aces", "Los Angeles" to "Sparks",
+            "Minnesota" to "Lynx", "New York" to "Liberty", "Phoenix" to "Mercury", "Portland" to "Fire",
+            "Seattle" to "Storm", "Toronto" to "Tempo", "Washington" to "Mystics",
+        )),
+        league("MLB", "MLB", "Baseball", listOf(
+            "Arizona" to "Diamondbacks", "" to "Athletics", "Atlanta" to "Braves", "Baltimore" to "Orioles",
+            "Boston" to "Red Sox", "Chicago" to "Cubs", "Chicago" to "White Sox", "Cincinnati" to "Reds",
+            "Cleveland" to "Guardians", "Colorado" to "Rockies", "Detroit" to "Tigers", "Houston" to "Astros",
+            "Kansas City" to "Royals", "Los Angeles" to "Angels", "Los Angeles" to "Dodgers", "Miami" to "Marlins",
+            "Milwaukee" to "Brewers", "Minnesota" to "Twins", "New York" to "Mets", "New York" to "Yankees",
+            "Philadelphia" to "Phillies", "Pittsburgh" to "Pirates", "San Diego" to "Padres", "San Francisco" to "Giants",
+            "Seattle" to "Mariners", "St. Louis" to "Cardinals", "Tampa Bay" to "Rays", "Texas" to "Rangers",
+            "Toronto" to "Blue Jays", "Washington" to "Nationals",
+        )),
+        // MLS names don't follow "City Nickname", so their queries are written out.
+        TeamLeague("MLS", listOf(
+            "Atlanta United", "Austin FC", "Charlotte FC", "Chicago Fire", "FC Cincinnati", "Colorado Rapids",
+            "Columbus Crew", "D.C. United", "FC Dallas", "Houston Dynamo", "Inter Miami", "LA Galaxy", "LAFC",
+            "Minnesota United", "CF Montréal", "Nashville SC", "New England Revolution", "New York City FC",
+            "New York Red Bulls", "Orlando City", "Philadelphia Union", "Portland Timbers", "Real Salt Lake",
+            "San Diego FC", "San Jose Earthquakes", "Seattle Sounders", "Sporting Kansas City", "St. Louis City",
+            "Toronto FC", "Vancouver Whitecaps",
+        ).map { it to "$it|${it.replace("é", "e")}" }),
+    )
 }
 
 // ---------- Scheduling the scan ----------
