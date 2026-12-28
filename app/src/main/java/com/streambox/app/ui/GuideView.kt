@@ -4,6 +4,7 @@ package com.streambox.app.ui
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.style.TextAlign
 import kotlin.math.roundToInt
@@ -320,12 +321,15 @@ private fun GuideRow(
                                     color = if (onNow) Pal.Blue else Color.White,
                                     fontSize = 14.sp,
                                     fontWeight = if (onNow) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    maxLines = 1,
+                                    // Long titles slide along on their own instead of ending in "…"
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500),
                                 )
                                 Text(
                                     "${fmtTime(e.start)} – ${fmtTime(e.end)}",
                                     color = Pal.Muted, fontSize = 12.sp,
-                                    maxLines = 1, overflow = TextOverflow.Clip,
+                                    maxLines = 1,
+                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500),
                                 )
                             }
                         }
