@@ -330,6 +330,33 @@ class Prefs(context: Context) {
         e.commit()
     }
 
+    // ---------- Phone and TV on the same Wi-Fi ----------
+
+    /** On a TV: identifies it to phones, even if its address changes. */
+    val tvId: String get() = sp.getString("tv_id", null) ?: UUID.randomUUID().toString().also { sp.edit().putString("tv_id", it).apply() }
+
+    /** On a TV: phones allowed to play things here, as token to name. */
+    val linkedPhones: Map<String, String> get() = readMap("linked_phones")
+    fun addPhone(token: String, name: String) {
+        // One entry per phone: pairing again replaces the old one.
+        val m = linkedPhones.filterValues { it != name } + (token to name)
+        sp.edit().putString("linked_phones", json.encodeToString(m)).apply()
+    }
+    fun forgetPhones() = sp.edit().remove("linked_phones").apply()
+    private fun readMap(key: String): Map<String, String> =
+        runCatching { json.decodeFromString<Map<String, String>>(sp.getString(key, "{}")!!) }.getOrDefault(emptyMap())
+
+    /** On a phone: TVs it has been paired with. */
+    val linkedTvs: List<LinkedTv> get() = runCatching { json.decodeFromString<List<LinkedTv>>(sp.getString("linked_tvs", "[]")!!) }.getOrDefault(emptyList())
+    fun saveTv(tv: LinkedTv) = sp.edit().putString("linked_tvs", json.encodeToString(linkedTvs.filter { it.id != tv.id } + tv)).apply()
+    fun forgetTv(id: String) = sp.edit().putString("linked_tvs", json.encodeToString(linkedTvs.filter { it.id != id })).apply()
+
+    // ---------- Multiscreen ----------
+
+    fun multi(pid: String): com.streambox.app.player.MultiSetup? =
+        sp.getString("multi_$pid", null)?.let { runCatching { json.decodeFromString<com.streambox.app.player.MultiSetup>(it) }.getOrNull() }
+    fun saveMulti(pid: String, m: com.streambox.app.player.MultiSetup) = sp.edit().putString("multi_$pid", json.encodeToString(m)).apply()
+
     // ---------- Updates ----------
 
     var lastUpdateCheck: Long

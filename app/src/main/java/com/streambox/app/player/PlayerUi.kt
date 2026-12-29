@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Pause
@@ -196,6 +197,7 @@ class PlayerController(
             }
         })
         CastManager.listener = this
+        active = this
         scope.launch {
             while (true) {
                 delay(10_000)
@@ -207,9 +209,20 @@ class PlayerController(
     fun release() {
         saveProgress()
         if (CastManager.listener === this) CastManager.listener = null
+        if (active === this) active = null
         Watching.playing = false
         player.release()
     }
+
+    companion object {
+        /** The player that's open now, for a phone controlling this TV. */
+        var active: PlayerController? = null
+            private set
+    }
+
+    /** Which of a phone's requests this is playing; 0 when it was chosen here. */
+    var stamp = 0L
+        private set
 
     // ---------- Position, on whichever screen is playing ----------
 
@@ -270,22 +283,30 @@ class PlayerController(
         items = PlayQueue.items
         index = PlayQueue.index
         val item = current ?: return
+        val at = PlayQueue.startMs
+        stamp = PlayQueue.stamp
+        val follow = PlayQueue.follow
+        PlayQueue.startMs = null
+        PlayQueue.stamp = 0
+        PlayQueue.follow = false
+        if (casting && follow) CastManager.nowOn(keyOf(item))
         if (casting && CastManager.loadedKey == keyOf(item)) { // back to what's already on the TV
             error = null
             findLastChannel(item)
             onCastStatus()
         } else {
-            playCurrent()
+            playCurrent(at)
         }
     }
 
     private fun keyOf(i: PlayItem) = "$pid|${i.kind}|${i.id}"
 
-    fun playCurrent() {
+    /** Plays the current item from [at], or from where you left off. */
+    fun playCurrent(at: Long? = null) {
         val item = current ?: return
         val saved = if (item.resumable) Repo.prefs.progressFor(pidFor(item), item.kind, item.id) else null
         // A few seconds early, to get your bearings.
-        playFrom(item, saved?.pos?.takeIf { it >= 30_000 }?.minus(3_000) ?: 0L)
+        playFrom(item, at ?: saved?.pos?.takeIf { it >= 30_000 }?.minus(3_000) ?: 0L)
         if (pid.isNotEmpty() && (item.kind == "live" || item.kind == "movie")) {
             Repo.prefs.addRecent(pid, RecentItem(item.kind, item.id, item.name, item.icon))
         }
@@ -301,7 +322,8 @@ class PlayerController(
         notice = if (start > 0) "Resumed at ${fmtMs(start)}" else null
         if (casting) {
             player.stop()
-            CastManager.load(keyOf(item), castUrl(item.kind, item.url), item.name, item.subtitle, item.icon, item.kind == "live", start)
+            if (CastManager.onStreamboxTv) CastManager.loadOnTv(keyOf(item), pid, items, index, start)
+            else CastManager.load(keyOf(item), castUrl(item.kind, item.url), item.name, item.subtitle, item.icon, item.kind == "live", start)
             return
         }
         val media = MediaItem.Builder().setUri(item.url).apply {
@@ -416,6 +438,35 @@ class PlayerController(
         if (visible) playCurrent() else restartWhenVisible = true
     }
 
+    private var castPos = 0L
+    private var castDur = 0L
+
+    override fun onCastItem(item: PlayItem) {
+        if (!casting) return
+        val old = current
+        if (old == null || old.kind != item.kind || old.id != item.id) {
+            if (castPos > 0) saveProgressAt(castPos, castDur) // how far the last one got
+            val i = items.indexOfFirst { it.kind == item.kind && it.id == item.id }
+            if (i < 0) items = items + item
+            index = if (i < 0) items.lastIndex else i
+            error = null
+            notice = null
+            findLastChannel(current!!)
+        }
+        CastManager.nowOn(keyOf(current!!))
+        castPos = position()
+        castDur = duration()
+    }
+
+    override fun onCastLeft(problem: String?) {
+        if (current == null || isLocal) return
+        if (castPos > 0) saveProgressAt(castPos, castDur)
+        isPlaying = false
+        buffering = false
+        onPlayingChanged()
+        if (problem != null) error = "$problem Or press Retry to play on this phone instead." else onSleep()
+    }
+
     override fun onCastStatus() {
         if (!casting) return
         buffering = CastManager.buffering
@@ -432,7 +483,11 @@ class PlayerController(
         error = message
     }
 
-    private fun describe(e: PlaybackException): String {
+    private fun describe(e: PlaybackException) = playerProblem(e)
+}
+
+@OptIn(UnstableApi::class)
+fun playerProblem(e: PlaybackException): String {
         val http = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
         return when {
             http == 401 || http == 403 ->
@@ -448,7 +503,6 @@ class PlayerController(
                 "This stream's format isn't supported. For live TV, try the other stream format in Settings."
             else -> e.errorCodeName
         }
-    }
 }
 
 fun fmtMs(ms: Long): String {
@@ -461,7 +515,7 @@ fun fmtMs(ms: Long): String {
 
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip: (() -> Unit)?) {
+fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip: (() -> Unit)?, onMulti: () -> Unit) {
     val item = c.current ?: return
     var resize by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var resizeLabel by remember { mutableStateOf<String?>(null) }
@@ -475,7 +529,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     // On a TV they wait while a pop-up is open, as its key presses don't count here.
     val popup = Tv.on && (c.showTracks || showGuide || showSleep)
     LaunchedEffect(c.overlay, c.poke, c.isPlaying, popup) {
-        if (c.overlay && c.isPlaying && !popup) { delay(if (c.inControls) 8000 else 5000); c.hideControls() }
+        if (c.overlay && c.isPlaying && !popup && !c.casting) { delay(if (c.inControls) 8000 else 5000); c.hideControls() }
     }
     // Counted from when the video appears, not from when it started loading.
     LaunchedEffect(c.notice, c.buffering) { if (c.notice != null && !c.buffering) { delay(3000); c.notice = null } }
@@ -715,6 +769,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                                 resize = mode; resizeLabel = label; c.poke++
                             }
                             if (!c.casting && onPip != null) BarButton(Icons.Filled.PictureInPictureAlt, "Picture in picture") { onPip() }
+                            if (!c.casting && c.isLive && c.pid.isNotEmpty()) BarButton(Icons.Filled.GridView, "Multiscreen") { onMulti() }
                             if (Tv.on && c.isLive && last != null) BarButton(Icons.Filled.SwapVert, "Back to ${last.name}") { c.flipChannel() }
                             if (c.isLive && c.pid.isNotEmpty()) {
                                 BarButton(Icons.Filled.Dashboard, if (showPresets) "Hide presets" else "Show presets",

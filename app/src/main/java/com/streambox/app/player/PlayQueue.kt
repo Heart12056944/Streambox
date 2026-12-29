@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 
 /** One thing the player can play. */
+@kotlinx.serialization.Serializable
 data class PlayItem(
     val kind: String,          // live, movie, episode, replay, local
     val id: String,
@@ -27,6 +28,11 @@ object PlayQueue {
     var pid: String = ""
     var items: List<PlayItem> = emptyList()
     var index: Int = 0
+    /** Where a phone asked this TV to start, and which request it was. Used once. */
+    var startMs: Long? = null
+    var stamp: Long = 0
+    /** Open the player on what the TV is already showing, without starting it again. */
+    var follow = false
 }
 
 fun Context.play(pid: String, items: List<PlayItem>, index: Int) {

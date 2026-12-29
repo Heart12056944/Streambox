@@ -52,6 +52,7 @@ import com.streambox.app.data.Repo
 import com.streambox.app.data.XtreamClient
 import com.streambox.app.data.fmtTime
 import com.streambox.app.data.nowSec
+import com.streambox.app.player.MultiActivity
 import com.streambox.app.player.PlayItem
 import com.streambox.app.player.play
 
@@ -72,6 +73,7 @@ const val CAT_RECENT = "recent"
 
 @Composable
 fun CategoriesScreen(pid: String, type: String, onBack: () -> Unit, onOpen: (String) -> Unit) {
+    val ctx = LocalContext.current
     val client = remember(pid) { Repo.client(pid) } ?: return
     val loader = rememberLoader(pid, type) {
         when (type) {
@@ -94,6 +96,9 @@ fun CategoriesScreen(pid: String, type: String, onBack: () -> Unit, onOpen: (Str
             val mem = rememberFocusMemory()
             LazyColumn(state = rememberLazyListState(), contentPadding = PaddingValues(bottom = 24.dp)) {
                 item { CategoryRow("All", Modifier.tvFocus(mem, CAT_ALL, first = true)) { onOpen(CAT_ALL) } }
+                if (type == "live") item {
+                    CategoryRow("🔲  Multiscreen", Modifier.tvFocus(mem, "multi")) { (ctx as? android.app.Activity)?.let { MultiActivity.open(it, pid) } }
+                }
                 item { CategoryRow("⭐  Favorites (${favs.size})", Modifier.tvFocus(mem, CAT_FAV)) { onOpen(CAT_FAV) } }
                 if (type != "series") item { CategoryRow("🕘  Recently watched", Modifier.tvFocus(mem, CAT_RECENT)) { onOpen(CAT_RECENT) } }
                 items(cats, key = { it.id }) { c -> CategoryRow(c.name, Modifier.tvFocus(mem, c.id)) { onOpen(c.id) } }

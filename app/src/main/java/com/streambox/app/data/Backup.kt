@@ -24,7 +24,7 @@ private val BACKUP_KEYS = setOf(
     "profiles", "topics", "event_alerts", "progress", "live_format", "live_layout", "use_24h",
     "alerts_wifi_only", "downloads_wifi_only", "downloads_pause_watching",
 )
-private val BACKUP_PREFIXES = listOf("fav_", "presets_", "recents_")
+private val BACKUP_PREFIXES = listOf("fav_", "presets_", "recents_", "multi_")
 
 fun isBackupKey(k: String) = k in BACKUP_KEYS || BACKUP_PREFIXES.any { k.startsWith(it) }
 

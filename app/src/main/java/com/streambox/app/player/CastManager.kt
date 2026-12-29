@@ -26,6 +26,10 @@ import com.google.android.gms.cast.framework.media.CastMediaOptions
 import com.google.android.gms.cast.framework.media.RemoteMediaClient
 import com.google.android.gms.common.images.WebImage
 import com.streambox.app.data.Watching
+import com.streambox.app.data.LinkStatus
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.concurrent.Executors
 
 private val RECEIVER = CastMediaControlIntent.DEFAULT_MEDIA_RECEIVER_APPLICATION_ID
@@ -54,15 +58,23 @@ object CastManager {
         fun onCastStatus()
         fun onCastFinished()
         fun onCastError(message: String)
+        /** The TV is showing something else now, chosen with its own remote or by moving to the next episode. */
+        fun onCastItem(item: PlayItem) {}
+        /** Stopped controlling the TV without stopping what's on it, or lost touch with it. */
+        fun onCastLeft(problem: String?) {}
     }
 
-    class Target(val id: String, val name: String)
+    /** [tv] is set for a TV with Streambox on it, and null for a Chromecast. */
+    class Target(val id: String, val name: String, val tv: FoundTv? = null)
 
-    /** False on phones without Google Play services: the cast button is hidden there. */
+    /** Chromecast needs Google Play services. */
+    private var castAvailable = false
     var available by mutableStateOf(false)
         private set
-    var targets by mutableStateOf(emptyList<Target>())
-        private set
+    private var castTargets by mutableStateOf(emptyList<Target>())
+    val targets: List<Target> get() = TvRemote.found.map { Target("streambox:${it.id}", it.name, it) } + castTargets
+    /** Controlling Streambox on a TV, rather than a Chromecast. */
+    val onStreamboxTv: Boolean get() = TvRemote.tv != null
     var connectedName by mutableStateOf<String?>(null)
         private set
     var connecting by mutableStateOf<String?>(null)
@@ -89,11 +101,13 @@ object CastManager {
         if (started || com.streambox.app.Tv.on) return // already on the TV
         started = true
         val app = context.applicationContext
+        TvRemote.events = tvEvents
+        available = true
         runCatching {
             CastContext.getSharedInstance(app, Executors.newSingleThreadExecutor())
                 .addOnSuccessListener { cc ->
                     cast = cc
-                    available = true
+                    castAvailable = true
                     cc.sessionManager.addSessionManagerListener(sessions, CastSession::class.java)
                     cc.sessionManager.currentCastSession?.takeIf { it.isConnected }?.let { attach(it) }
                 }
@@ -114,31 +128,86 @@ object CastManager {
     private fun usable(r: MediaRouter.RouteInfo) = r.isEnabled && !r.isDefault && !r.isBluetooth && r.matchesSelector(selector)
 
     private fun refresh(router: MediaRouter) {
-        targets = router.routes.filter { usable(it) }.map { Target(it.id, it.name) }.sortedBy { it.name.lowercase() }
+        castTargets = router.routes.filter { usable(it) }.map { Target(it.id, it.name) }.sortedBy { it.name.lowercase() }
     }
+
+    private val scope = MainScope()
 
     fun startLooking(context: Context) {
         if (!available) return
         problem = null
+        TvRemote.startLooking(context)
+        if (!castAvailable) return
         val router = MediaRouter.getInstance(context.applicationContext)
         router.addCallback(selector, finder, MediaRouter.CALLBACK_FLAG_PERFORM_ACTIVE_SCAN)
         refresh(router)
     }
 
     fun stopLooking(context: Context) {
-        if (available) MediaRouter.getInstance(context.applicationContext).removeCallback(finder)
+        TvRemote.stopLooking(context)
+        if (castAvailable) MediaRouter.getInstance(context.applicationContext).removeCallback(finder)
     }
 
     fun connect(context: Context, t: Target) {
         problem = null
+        if (t.tv != null) { linking(t.name) { TvRemote.connect(t.tv) }; return }
         val route = MediaRouter.getInstance(context.applicationContext).routes.firstOrNull { it.id == t.id }
         if (route == null) { problem = "${t.name} isn't available any more"; return }
         connecting = t.name
         route.select()
     }
 
+    fun sendCode(code: String) = linking(TvRemote.pairing?.name ?: "your TV") { TvRemote.finishPairing(code) }
+
+    private fun linking(name: String, work: suspend () -> Unit) {
+        problem = null
+        connecting = name
+        scope.launch {
+            try { work() } catch (e: java.io.IOException) {
+                problem = if (e is TvRefused) e.message else "Couldn't connect to $name. Check that Streambox is open on it."
+            } finally { connecting = null }
+        }
+    }
+
+    private val tvEvents = object : TvRemote.Events {
+        override fun connected(name: String) {
+            connecting = null
+            connectedName = name
+            loadedKey = null
+            // Something may already be on there: show that, rather than replacing it.
+            title = TvRemote.status.item?.name
+            updateWatching()
+            listener?.onCastConnected()
+        }
+        override fun lost() = left("Lost touch with ${connectedName ?: "your TV"}. If Streambox is still open there, connect again.")
+        override fun problem(message: String) { listener?.onCastError(message) }
+        override fun update(s: LinkStatus) {
+            title = s.item?.name
+            if (s.item != null) { listener?.onCastItem(s.item); if (s.pos > 0) lastPosition = s.pos }
+            if (s.error != null) listener?.onCastError(s.error) else listener?.onCastStatus()
+        }
+    }
+
+    /** Stops controlling the TV and leaves it playing. */
+    fun leave() { TvRemote.drop(); left(null) }
+
+    private fun left(why: String?) {
+        if (connectedName == null) return
+        connectedName = null
+        title = null
+        loadedKey = null
+        updateWatching()
+        listener?.onCastLeft(why)
+    }
+
     fun disconnect() {
         connecting = null
+        if (onStreamboxTv) {
+            rememberPosition()
+            TvRemote.stop()
+            scope.launch { delay(300); TvRemote.drop(); detach() } // time for the TV to let go of the stream
+            return
+        }
         cast?.sessionManager?.endCurrentSession(true)
     }
 
@@ -164,6 +233,17 @@ object CastManager {
     }
 
     private fun updateWatching() { Watching.casting = connectedName != null && loadedKey != null }
+
+    /** Streambox on a TV gets the whole list, so channel up and next episode work there too. */
+    fun loadOnTv(key: String, pid: String, items: List<PlayItem>, index: Int, positionMs: Long) {
+        loadedKey = key
+        title = items[index].name
+        lastPosition = positionMs
+        updateWatching()
+        TvRemote.play(pid, items, index, positionMs)
+    }
+
+    fun nowOn(key: String) { loadedKey = key; updateWatching() }
 
     private val sessions = object : SessionManagerListener<CastSession> {
         override fun onSessionStarting(s: CastSession) {}
@@ -235,24 +315,25 @@ object CastManager {
         }
     }
 
-    val playing: Boolean get() = client?.playerState == MediaStatus.PLAYER_STATE_PLAYING
-    val buffering: Boolean get() = client?.playerState.let {
+    val playing: Boolean get() = if (onStreamboxTv) TvRemote.status.playing else client?.playerState == MediaStatus.PLAYER_STATE_PLAYING
+    val buffering: Boolean get() = if (onStreamboxTv) TvRemote.status.buffering else client?.playerState.let {
         it == MediaStatus.PLAYER_STATE_BUFFERING || it == MediaStatus.PLAYER_STATE_LOADING
     }
     /** True once the TV has something loaded (playing, paused or buffering). */
-    val active: Boolean get() = client?.playerState.let { it != null && it != MediaStatus.PLAYER_STATE_IDLE && it != MediaStatus.PLAYER_STATE_UNKNOWN }
-    val positionMs: Long get() = client?.approximateStreamPosition ?: 0L
-    val durationMs: Long get() = client?.streamDuration?.coerceAtLeast(0) ?: 0L
+    val active: Boolean get() = if (onStreamboxTv) TvRemote.status.item != null else client?.playerState.let { it != null && it != MediaStatus.PLAYER_STATE_IDLE && it != MediaStatus.PLAYER_STATE_UNKNOWN }
+    val positionMs: Long get() = if (onStreamboxTv) TvRemote.positionMs else client?.approximateStreamPosition ?: 0L
+    val durationMs: Long get() = if (onStreamboxTv) TvRemote.status.dur else client?.streamDuration?.coerceAtLeast(0) ?: 0L
 
     private fun rememberPosition() { positionMs.takeIf { it > 0 }?.let { lastPosition = it } }
 
-    fun toggle() { client?.togglePlayback() }
+    fun toggle() { if (onStreamboxTv) TvRemote.toggle() else client?.togglePlayback() }
     fun seek(ms: Long) {
-        client?.seek(MediaSeekOptions.Builder().setPosition(ms.coerceAtLeast(0)).build())
+        if (onStreamboxTv) TvRemote.seek(ms) else client?.seek(MediaSeekOptions.Builder().setPosition(ms.coerceAtLeast(0)).build())
         lastPosition = ms
     }
 
     fun volume(step: Double): Boolean = runCatching {
+        if (onStreamboxTv) { TvRemote.volume(step > 0); return true }
         val s = cast?.sessionManager?.currentCastSession ?: return false
         s.volume = (s.volume + step).coerceIn(0.0, 1.0)
         true

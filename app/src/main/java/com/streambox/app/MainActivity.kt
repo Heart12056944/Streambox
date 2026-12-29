@@ -46,6 +46,7 @@ class MainActivity : ComponentActivity() {
                 AppNav()
                 sendTo.value?.let { SendToTvDialog(it) { sendTo.value = null } }
                 TvAlerts()
+                TvPairPrompt()
             }
         }
         if (savedInstanceState == null) { playFromAlert(intent); sendTo.value = SendTarget.from(intent.data) }

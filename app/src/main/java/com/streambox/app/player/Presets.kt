@@ -10,7 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed as listItemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -32,6 +32,7 @@ import androidx.compose.ui.window.Dialog
 import com.streambox.app.FocusMemory
 import com.streambox.app.Tv
 import com.streambox.app.data.LiveStream
+import com.streambox.app.rememberFocusMemory
 import com.streambox.app.remoteLongPress
 import com.streambox.app.remoteTextField
 import com.streambox.app.tvFocus
@@ -107,7 +108,7 @@ fun PresetPanel(c: PlayerController, modifier: Modifier = Modifier) {
     }
 
     picking?.let { i ->
-        ChannelPicker(onDismiss = { picking = null }) { ch ->
+        ChannelPicker(pid, onDismiss = { picking = null }) { ch ->
             set(i, Preset(ch.id, ch.name, ch.icon))
             picking = null
         }
@@ -146,11 +147,13 @@ private fun PresetButton(number: Int, preset: Preset?, active: Boolean, modifier
 
 /** Search across every live channel in the profile and pick one. */
 @Composable
-private fun ChannelPicker(onDismiss: () -> Unit, onPick: (LiveStream) -> Unit) {
-    val pid = com.streambox.app.player.PlayQueue.pid
+fun ChannelPicker(pid: String, onDismiss: () -> Unit, onPick: (LiveStream) -> Unit) {
+    val mem = rememberFocusMemory()
     val client = remember(pid) { Repo.client(pid) }
     val all by produceState(emptyList<LiveStream>(), client) {
-        value = runCatching { client?.liveStreams() ?: emptyList() }.getOrDefault(emptyList())
+        // Favourites first: they're the ones you're most likely to want
+        val favs = Repo.prefs.favorites(pid, "live")
+        value = runCatching { client?.liveStreams() ?: emptyList() }.getOrDefault(emptyList()).sortedBy { if (it.id in favs) 0 else 1 }
     }
     var query by remember { mutableStateOf("") }
     val shown = remember(all, query) {
@@ -182,9 +185,9 @@ private fun ChannelPicker(onDismiss: () -> Unit, onPick: (LiveStream) -> Unit) {
                     }
                 } else {
                     LazyColumn(Modifier.weight(1f, fill = false)) {
-                        items(shown, key = { it.id }) { ch ->
+                        listItemsIndexed(shown, key = { _, ch -> ch.id }) { i, ch ->
                             Row(
-                                Modifier.fillMaxWidth().clickable { onPick(ch) }.padding(vertical = 8.dp),
+                                Modifier.tvFocus(mem, ch.id, first = i == 0).fillMaxWidth().clickable { onPick(ch) }.padding(vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 NetImage(ch.icon, Modifier.size(width = 52.dp, height = 36.dp).clip(RoundedCornerShape(4.dp)))

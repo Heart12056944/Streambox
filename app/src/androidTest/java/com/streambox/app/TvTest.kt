@@ -156,7 +156,7 @@ class TvTest {
         ok("Programme guide"); see("ON NOW"); shot("t15_dialog_guide"); key(DOWN, 5); shot("t16_dialog_scrolled"); key(BACK); gone("ON NOW")
         assertTrue("still in the player", CastManager.listener === c)
         ok("Add to favourites"); until("favourite", 4000) { "2" in Repo.prefs.favorites("t1", "live") }; key(OK)
-        ok("Sleep timer"); see("30 minutes"); shot("t17_sleep"); Thread.sleep(9000); assertTrue("controls wait for the pop-up", c.inControls); ok("30 minutes"); assertNotNull(c.sleepAt); c.cancelSleep()
+        ok("Sleep timer"); see("30 minutes"); shot("t17_sleep"); Thread.sleep(9000); assertTrue("controls wait for the pop-up", c.inControls); ok("30 minutes"); assertNotNull(c.sleepAt); main { c.cancelSleep() }
         ok("Subtitles and audio"); see("No subtitles"); shot("t18_tracks"); key(BACK); gone("No subtitles")
         key(BACK); until("controls hidden", 3000) { !c.overlay }; assertTrue(CastManager.listener === c)
         key(KeyEvent.KEYCODE_MENU); see("Presets"); Thread.sleep(500); shot("t19_presets"); key(OK); see("Preset 1"); ok("Set to Hockey Channel 2")
@@ -200,6 +200,67 @@ class TvTest {
         val now = nowSec(); AlertAlarms.toggleEvent(ctx, "t1", stream("4", "Hockey Channel 4"), EpgEntry("Big Game", "", now + 600, now + 7200))
         see("Starts in", 40000); shot("t33_popup"); ok("Watch"); until("plays it") { Watching.playing }; assertEquals("4", ctl().current!!.id); key(BACK)
     }
+
+    fun main(f: () -> Unit) = inst.runOnMainSync { f() }
+    fun live(i: Int) = PlayItem("live", "$i", "Hockey Channel $i", null, "http://10.0.2.2:8765/live/u/p/$i.m3u8", favType = "live")
+
+    /** The phone's own code talking to this TV over the network. */
+    @Test fun j_phone_controls_tv() {
+        home(); Repo.prefs.forgetPhones()
+        var lost = false; var problem: String? = null
+        TvRemote.events = object : TvRemote.Events {
+            override fun connected(name: String) {}; override fun lost() { lost = true }
+            override fun update(s: LinkStatus) {}; override fun problem(message: String) { problem = message }
+        }
+        until("link server up", 10000) { runCatching { http("http://127.0.0.1:${TvLink.port}/hello") }.isSuccess }
+        assertEquals("not from a web page", 403, http("http://127.0.0.1:${TvLink.port}/hello").first)
+        val rq = okhttp3.Request.Builder().url("http://127.0.0.1:${TvLink.port}/status").header("X-Streambox", "1").header("X-Token", "nope").build()
+        assertEquals("needs pairing", 401, okhttp3.OkHttpClient().newCall(rq).execute().use { it.code })
+        fun <R> net(f: suspend () -> R): R = runBlocking { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { f() } }
+        val t = net { TvRemote.findAt("127.0.0.1:${TvLink.port}") }; net { TvRemote.connect(t) }
+        see("wants to play things here"); shot("t40_pair_code"); val code = d.findObject(By.text(Pattern.compile("[0-9]{4}"))).text
+        val wrong = if (code == "0000") "1111" else "0000"
+        try { net { TvRemote.finishPairing(wrong) }; fail("wrong code accepted") } catch (e: TvRefused) { assertEquals(403, e.code) }
+        assertNull(TvRemote.tv); net { TvRemote.finishPairing(code) }; assertNotNull(TvRemote.tv); gone("wants to play things here")
+        main { TvRemote.play("t1", (1..8).map { live(it) }, 3, 0) }
+        until("TV plays what the phone chose") { Watching.playing && PlayerController.active?.current?.id == "4" }; assertEquals("same profile found", "t1", PlayerController.active!!.pid)
+        until("phone hears it's playing", 6000) { TvRemote.status.playing && TvRemote.status.item?.id == "4" }; shot("t41_from_phone")
+        key(DOWN); until("phone follows the TV's remote", 8000) { TvRemote.status.item?.id == "5" }
+        until("playing 5") { TvRemote.status.playing }; main { TvRemote.toggle() }; until("paused from the phone", 5000) { PlayerController.active?.isPlaying == false }
+        Thread.sleep(1500); assertFalse(TvRemote.status.playing)
+        main { TvRemote.play("t1", listOf(PlayItem("movie", "102", "Wizard School 1", null, "http://10.0.2.2:8765/movie/u/p/102.mp4", favType = "movie")), 0, 40_000) }
+        until("movie starts where the phone was") { TvRemote.status.playing && TvRemote.status.pos in 40_000..60_000 }
+        main { TvRemote.seek(80_000) }; until("seek", 8000) { TvRemote.status.pos in 80_000..95_000 && TvRemote.status.playing }
+        main { TvRemote.volume(true) }
+        net { TvRemote.multi("t1", MultiSetup(listOf(Preset("1", "Hockey Channel 1"), Preset("2", "Hockey Channel 2")), sound = 1)) }
+        until("multiscreen from the phone") { MultiActivity.active?.screens?.count { it.player?.playbackState == 3 } == 2 }; shot("t42_multi_from_phone")
+        main { TvRemote.play("t1", listOf(live(6)), 0, 0) }; until("back to one picture") { PlayerController.active?.current?.id == "6" && Watching.playing }
+        until("multiscreen let go", 8000) { MultiActivity.active == null }
+        main { TvRemote.stop() }; until("stopped from the phone", 6000) { PlayerController.active == null }
+        until("phone knows", 5000) { TvRemote.status.item == null }; assertNull(problem); assertFalse(lost)
+        home(); ok("Settings"); go("Forget phones"); shot("t43_settings_phone"); key(OK); until("phone notices it was forgotten", 8000) { lost }; assertNull(TvRemote.tv)
+    }
+
+    @Test fun k_multiscreen() {
+        Repo.prefs.saveMulti("t1", MultiSetup())
+        home(); open("LIVE TV", "Multiscreen"); see("Add a channel"); shot("t50_multi_empty"); key(OK); see("Choose a channel"); Thread.sleep(800); shot("t51_multi_pick"); go("Hockey Channel 3"); key(OK)
+        val c = MultiActivity.active!!; until("first playing") { c.screens[0].player?.isPlayingNow() == true }
+        key(RIGHT); key(OK); see("Choose a channel"); go("Hockey Channel 4"); key(OK); until("both playing") { c.screens.all { it.player?.isPlayingNow() == true } }; shot("t52_multi_two")
+        assertEquals(0, c.sound); assertEquals(listOf(true, false), c.hears())
+        key(OK); until("sound moves", 4000) { c.sound == 1 }; until("only one with sound", 8000) { c.hears() == listOf(false, true) }
+        key(OK); see("Watch full screen"); shot("t53_multi_menu"); ok("Add another screen"); see("Choose a channel"); go("Hockey Channel 5"); key(OK)
+        until("three playing") { c.screens.size == 3 && c.screens.all { it.player?.isPlayingNow() == true } }; shot("t54_multi_three")
+        key(KeyEvent.KEYCODE_MENU); ok("Add another screen"); see("Choose a channel"); go("Hockey Channel 6"); key(OK)
+        until("four playing") { c.screens.size == 4 && c.screens.all { it.player?.isPlayingNow() == true } }; shot("t55_multi_four")
+        hold(OK); ok("Make this one bigger"); until("bigger", 3000) { c.big != null }; Thread.sleep(1000); shot("t56_multi_big")
+        hold(OK); ok("Remove this screen"); until("removed", 3000) { c.screens.size == 3 }
+        key(OK, 1); if (d.wait(Until.findObject(By.text("Watch full screen")), 1500) == null) key(OK); ok("Watch full screen")
+        until("full screen") { PlayerController.active != null && Watching.playing }; key(BACK); until("back in multiscreen") { MultiActivity.active?.screens?.any { it.player?.isPlayingNow() == true } == true }
+        key(BACK); until("left", 6000) { MultiActivity.active == null && !Watching.playing }; assertEquals(3, Repo.prefs.multi("t1")!!.channels.size)
+        open("Sports"); ok("Hockey Channel 2"); until("playing") { Watching.playing }; key(OK); ok("Multiscreen"); until("from the player") { MultiActivity.active?.screens?.first()?.channel?.id == "2" }; key(BACK)
+    }
+    fun androidx.media3.exoplayer.ExoPlayer.isPlayingNow(): Boolean { var r = false; main { r = isPlaying }; return r }
+    fun MultiController.hears(): List<Boolean> { var r = emptyList<Boolean>(); main { r = screens.map { it.player?.currentTracks?.isTypeSelected(1) == true } }; return r }
 
     @Test fun i_settings_profiles() {
         home(); ok("Settings"); go("24-hour clock"); val b = Repo.prefs.use24h; key(OK); until("clock switched", 3000) { Repo.prefs.use24h != b }; key(OK)

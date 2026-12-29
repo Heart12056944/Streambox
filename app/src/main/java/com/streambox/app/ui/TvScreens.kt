@@ -35,6 +35,7 @@ import com.streambox.app.data.PairServer
 import com.streambox.app.data.Profile
 import com.streambox.app.data.Repo
 import com.streambox.app.data.SendTarget
+import com.streambox.app.data.TvLink
 import com.streambox.app.data.fmtTime
 import com.streambox.app.data.nowSec
 import com.streambox.app.player.PlayerActivity
@@ -136,7 +137,7 @@ fun SendToTvDialog(target: SendTarget, onDone: () -> Unit) {
         text = {
             Column {
                 when {
-                    sent -> Text("If the TV already had a profile, it asks before replacing it.")
+                    sent -> Text("If the TV already had a profile, it asks before replacing it.\n\nThis phone can now play things there too. While Streambox is open on the TV, press the cast button and pick it.")
                     names.isEmpty() -> Text("There's no profile in Streambox on this phone yet, so there's nothing to send. Go back to the web page and type your login there.")
                     else -> {
                         Text("Check that your TV shows this code:")
@@ -158,6 +159,26 @@ fun SendToTvDialog(target: SendTarget, onDone: () -> Unit) {
             }) { Text(if (busy) "Sending…" else "Send", color = Pal.Red) }
         },
         dismissButton = { if (!sent && names.isNotEmpty()) TextButton(enabled = !busy, onClick = onDone) { Text("Cancel") } },
+    )
+}
+
+/** On the TV: the code a phone needs before it may control what plays here. */
+@Composable
+fun TvPairPrompt() {
+    if (!Tv.on) return
+    val ask by TvLink.asking.collectAsState()
+    val a = ask ?: return
+    LaunchedEffect(a) { delay((a.until - System.currentTimeMillis()).coerceAtLeast(0)); if (TvLink.asking.value === a) TvLink.asking.value = null }
+    AlertDialog(
+        onDismissRequest = { TvLink.asking.value = null },
+        title = { Text("${a.phone} wants to play things here") },
+        text = {
+            Column {
+                Text("Type this code on that phone. You only do this once.")
+                Text(a.code, color = Pal.Yellow, fontSize = 44.sp, fontWeight = FontWeight.Bold, letterSpacing = 8.sp, modifier = Modifier.padding(top = 10.dp))
+            }
+        },
+        confirmButton = { TextButton(onClick = { TvLink.asking.value = null }) { Text("Don't allow", color = Pal.Red) } },
     )
 }
 

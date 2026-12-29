@@ -30,7 +30,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.streambox.app.data.AccountInfo
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import com.streambox.app.Tv
+import com.streambox.app.player.CastDialog
+import com.streambox.app.player.CastManager
 import com.streambox.app.rememberFocusMemory
 import com.streambox.app.tvFocus
 import com.streambox.app.data.Repo
@@ -69,6 +73,8 @@ fun HomeScreen(
     }
     var menuOpen by remember { mutableStateOf(false) }
     var showAccount by remember { mutableStateOf(false) }
+    var showCast by remember { mutableStateOf(false) }
+    if (showCast) CastDialog { showCast = false }
 
     val subtitle = when (val s = account.state) {
         Load.Loading -> "Connecting…"
@@ -95,6 +101,11 @@ fun HomeScreen(
                 val topicHits = Repo.prefs.alertMatches.collectAsState().value
                 val savedHits = Repo.prefs.eventAlerts.collectAsState().value
                 val alertCount = (topicHits + savedHits).count { it.pid == pid && it.end > com.streambox.app.data.nowSec() }
+                if (CastManager.available) IconButton(onClick = { showCast = true }) {
+                    val on = CastManager.connectedName
+                    Icon(if (on != null) Icons.Filled.CastConnected else Icons.Filled.Cast, if (on != null) "Playing on $on" else "Play on a TV",
+                        tint = if (on != null) Pal.Blue else Color.White)
+                }
                 IconButton(onClick = onAlerts) {
                     BadgedBox(badge = { if (alertCount > 0) Badge(containerColor = Pal.Red) { Text("$alertCount") } }) {
                         Icon(Icons.Filled.Notifications, "Watch alerts", tint = Color.White)

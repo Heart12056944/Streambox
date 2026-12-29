@@ -33,6 +33,7 @@ import com.streambox.app.data.Updates
 import com.streambox.app.data.continueWatching
 import com.streambox.app.player.CastManager
 import com.streambox.app.player.PlayQueue
+import com.streambox.app.player.TvRemote
 import com.streambox.app.player.PlayerActivity
 import com.streambox.app.player.play
 import com.streambox.app.player.resumeQueue
@@ -173,7 +174,13 @@ fun CastingBar() {
     val ctx = LocalContext.current
     Row(
         Modifier.fillMaxWidth().background(Color(0xFF1B2733))
-            .clickable(enabled = PlayQueue.items.isNotEmpty() && CastManager.title != null) {
+            .clickable(enabled = CastManager.title != null && (PlayQueue.items.isNotEmpty() || CastManager.onStreamboxTv)) {
+                val on = TvRemote.status.item
+                if (CastManager.onStreamboxTv && on != null) { // show what's on the TV, without starting it again
+                    val i = PlayQueue.items.indexOfFirst { it.kind == on.kind && it.id == on.id }
+                    if (i >= 0) PlayQueue.index = i else { PlayQueue.pid = ""; PlayQueue.items = listOf(on); PlayQueue.index = 0 }
+                    PlayQueue.follow = true
+                }
                 ctx.startActivity(Intent(ctx, PlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
             }
             .padding(start = 16.dp),
@@ -182,7 +189,7 @@ fun CastingBar() {
         Icon(Icons.Filled.CastConnected, null, tint = Pal.Blue)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).padding(vertical = 10.dp)) {
-            Text(CastManager.title ?: "Connected", color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(CastManager.title ?: "Pick something to play", color = Color.White, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("On $tv", color = Pal.Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         TextButton(onClick = { CastManager.disconnect() }) { Text("Stop", color = Pal.Red) }

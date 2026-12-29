@@ -8,6 +8,7 @@ class StreamboxApp : Application() {
         super.onCreate()
         Tv.init(this)
         Repo.init(this)
+        com.streambox.app.data.TvLink.init(this)
         com.streambox.app.data.Alerts.ensurePeriodic(this)
         com.streambox.app.data.Downloads.resumePending(this)
         // Re-check straight away so old, looser matches (e.g. NFL Lions for BC Lions) are dropped.

@@ -30,10 +30,12 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.streambox.app.Tv
+import com.streambox.app.data.Preset
 import com.streambox.app.data.Repo
 import com.streambox.app.data.USER_AGENT
 import com.streambox.app.ui.StreamboxTheme
 import com.streambox.app.ui.TvAlerts
+import com.streambox.app.ui.TvPairPrompt
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -71,6 +73,8 @@ class PlayerActivity : ComponentActivity() {
             .setLoadControl(
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+                    // Streaming sticks have little memory to spare
+                    .apply { if (Tv.on) setTargetBufferBytes(48 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false) }
                     .build()
             )
             .build()
@@ -88,8 +92,16 @@ class PlayerActivity : ComponentActivity() {
                     inPip = inPip.value,
                     onBack = { finish() },
                     onPip = if (pipSupported()) ({ enterPip() }) else null,
+                    onMulti = {
+                        val now = controller.current
+                        if (now != null) {
+                            MultiActivity.open(this, controller.pid, MultiSetup(listOf(Preset(now.id, now.name, now.icon), null)))
+                            finish()
+                        }
+                    },
                 )
                 TvAlerts()
+                TvPairPrompt()
             }
         }
     }

@@ -180,12 +180,61 @@ class SmokeTest {
         tap("Save backup"); Thread.sleep(3000); shot("22_save_picker"); d.pressBack(); Unit
     }
 
+    @Test fun k_multiscreen() {
+        for (n in 1..4) for (big in listOf(null) + (0 until n).toList()) for ((w, h) in listOf(900f to 400f, 400f to 900f, 860f to 840f)) {
+            val pl = multiPlaces(n, big, w, h); assertEquals(n, pl.size)
+            pl.forEach { assertTrue(it.x >= 0 && it.y >= 0 && it.x + it.w <= w + 0.1f && it.y + it.h <= h + 0.1f && it.w > 50 && it.h > 50) }
+            for (a in pl) for (b in pl) if (a !== b) assertTrue("no overlap $n $big", a.x + a.w <= b.x + 0.1f || b.x + b.w <= a.x + 0.1f || a.y + a.h <= b.y + 0.1f || b.y + b.h <= a.y + 0.1f)
+        }
+        Repo.prefs.saveMulti("t1", MultiSetup())
+        home(); tap("LIVE TV"); tap("Multiscreen"); (d.wait(Until.findObject(By.desc("Add a channel")), 8000) ?: fail2("empty place")).click(); see("Choose a channel"); tap("Hockey Channel 1")
+        val c = MultiActivity.active!!; (d.wait(Until.findObject(By.desc("Add a channel")), 8000) ?: fail2("second place")).click(); see("Choose a channel"); tap("Hockey Channel 2")
+        fun playing(): Int { var r = 0; inst.runOnMainSync { r = c.screens.count { it.player?.isPlaying == true } }; return r }
+        until("two playing") { playing() == 2 }; shot("30_multi_two"); desc("Hockey Channel 2")!!.click(); until("sound moves", 4000) { c.sound == 1 }
+        desc("Hockey Channel 2")!!.longClick(); tap("Make this one bigger"); until("bigger", 3000) { c.big == 1 }; Thread.sleep(800); shot("31_multi_big")
+        desc("Hockey Channel 2")!!.click(); see("Watch full screen"); shot("32_multi_menu"); tap("Add another screen"); see("Choose a channel"); tap("Hockey Channel 3"); until("three") { playing() == 3 }; shot("33_multi_three")
+        d.pressBack(); until("stopped", 5000) { !Watching.playing && MultiActivity.active == null }
+    }
+
+    /** A pretend TV with Streambox on it, to test the phone's side. */
+    @Test fun l_play_on_tv() {
+        val asks = java.util.Collections.synchronizedList(ArrayList<PlayAsk>()); val did = java.util.Collections.synchronizedList(ArrayList<String>())
+        var st = LinkStatus(); val js = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val tv = MiniHttp { a ->
+            fun j(s: LinkStatus) = HttpReply(200, js.encodeToString(LinkStatus.serializer(), s))
+            when {
+                a.path == "/hello" -> HttpReply(200, js.encodeToString(LinkHello.serializer(), LinkHello(id = "fake", name = "Bedroom Fire TV")))
+                a.path == "/pair" -> when (a.query["code"]) { null -> HttpReply(200, "OK"); "4321" -> HttpReply(200, js.encodeToString(LinkedTv.serializer(), LinkedTv("fake", "Bedroom Fire TV", "tok", "", 0))); else -> HttpReply(403, "That isn't the code on the TV.") }
+                a.headers["x-token"] != "tok" -> HttpReply(401, "Pair first")
+                a.path == "/play" -> { val p = js.decodeFromString(PlayAsk.serializer(), a.body); asks += p; st = LinkStatus(p.stamp, p.items[p.index], true, false, p.startMs ?: 0, if (p.items[p.index].kind == "live") 0 else 120_000); j(st) }
+                a.path == "/do" -> { did += a.query["do"] + ""; if (a.query["do"] == "toggle") st = st.copy(playing = !st.playing); if (a.query["do"] == "stop") st = LinkStatus(); j(st) }
+                else -> j(st)
+            }
+        }
+        tv.start()
+        try {
+            home(); desc("Play on a TV")!!.click(); see("Looking for TVs"); tap("Fire TV not listed"); type("127.0.0.1:${tv.port}"); shot("40_tv_address"); tapExact("Connect")
+            see("Enter the code on your TV"); type("1111"); see("That isn't the code"); shot("41_tv_code"); type("4321"); see("On Bedroom Fire TV"); shot("42_home_connected")
+            tap("LIVE TV"); tap("Sports"); tap("Hockey Channel 2"); until("sent to the TV") { asks.size == 1 }; assertEquals("2", asks[0].items[asks[0].index].id); assertEquals(8, asks[0].items.size); assertEquals("u", asks[0].user)
+            see("Playing on Bedroom Fire TV"); assertFalse("not on the phone too", Watching.playing); shot("43_phone_as_remote")
+            press("Next channel"); until("next") { asks.size == 2 }; assertEquals("3", asks[1].items[asks[1].index].id)
+            Thread.sleep(1500); st = st.copy(item = asks[1].items[4]); see("Hockey Channel 5"); assertEquals("only followed, not resent", 2, asks.size)
+            press("Pause"); until("pause") { "toggle" in did }; d.pressBack(); see("On Bedroom Fire TV"); tap("On Bedroom Fire TV"); see("Playing on Bedroom Fire TV"); Thread.sleep(1000); assertEquals("reopening doesn't restart it", 2, asks.size)
+            d.pressBack(); home(); tap("Search everything"); type("hockey movie"); tap("★ 7.5"); d.wait(Until.findObject(By.text(Pattern.compile("Play|Resume.*"))), 8000).click(); until("movie sent") { asks.size == 3 }; assertEquals("movie", asks[2].items[0].kind)
+            st = st.copy(pos = 70_000, playing = true); Thread.sleep(2500); shot("44_remote_movie"); d.pressBack(); Thread.sleep(800)
+            assertTrue("place remembered on the phone", (Repo.prefs.progressFor("t1", "movie", "100")?.pos ?: 0) in 69_000..80_000)
+            home(); tap("Stop"); until("stopped") { "stop" in did }; until("let go", 5000) { CastManager.connectedName == null }
+            desc("Play on a TV")!!.click(); tap("Bedroom Fire TV"); see("On Bedroom Fire TV"); tv.stop(); until("notices the TV is gone", 40000) { CastManager.connectedName == null }
+        } finally { tv.stop(); inst.runOnMainSync { CastManager.leave() } }
+    }
+
     @Test fun j_fold() {
         d.executeShellCommand("wm size 2076x2152"); d.executeShellCommand("wm density 390"); Thread.sleep(3000)
         try {
             home(); shot("23_fold_home"); tap("LIVE TV"); tap("Sports"); see("Hockey Channel 1"); shot("24_fold_guide"); tap("Hockey Channel 2")
             until("playing") { Watching.playing }; see("Presets")
             if (desc("Pause", 800) == null) d.click(d.displayWidth / 4, d.displayHeight / 3); shot("25_fold_player")
+            Repo.prefs.saveMulti("t1", MultiSetup(listOf(Preset("1", "Hockey Channel 1"), Preset("2", "Hockey Channel 2"), Preset("3", "Hockey Channel 3")), big = 0)); d.pressBack(); home(); tap("LIVE TV"); tap("Multiscreen"); until("fold multi") { Watching.playing }; Thread.sleep(2500); shot("26_fold_multi")
         } finally { d.pressBack(); d.executeShellCommand("wm size reset"); d.executeShellCommand("wm density reset") }
     }
 

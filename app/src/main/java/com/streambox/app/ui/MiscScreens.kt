@@ -39,6 +39,8 @@ import com.streambox.app.tvFocus
 import com.streambox.app.data.Backup
 import com.streambox.app.data.BackupFile
 import com.streambox.app.data.Downloads
+import com.streambox.app.data.PairServer
+import com.streambox.app.data.TvLink
 import com.streambox.app.data.Updates
 import com.streambox.app.player.localItem
 import kotlinx.coroutines.launch
@@ -340,6 +342,21 @@ private fun TvSetupSection(onPair: () -> Unit) {
             color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(12.dp))
         OutlinedButton(onClick = onPair) { Text("Set up from your phone", color = Color.White) }
+    }
+    var phones by remember { mutableStateOf(Repo.prefs.linkedPhones.values.toList()) }
+    val ctx = LocalContext.current
+    val address = remember { PairServer.localAddress(ctx) }
+    Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("To pick things on your phone and play them here, press the cast button in Streambox on your phone while this app is open.",
+                color = Pal.Muted, fontSize = 14.sp)
+            Text("This ${Tv.name}'s address: ${address ?: "no network"}" + (if (TvLink.port != TvLink.PORT) ":${TvLink.port}" else "") +
+                if (phones.isEmpty()) "" else "\nPhones that can control it: ${phones.joinToString(", ")}", color = Color.White, fontSize = 14.sp)
+        }
+        if (phones.isNotEmpty()) {
+            Spacer(Modifier.width(12.dp))
+            OutlinedButton(onClick = { Repo.prefs.forgetPhones(); phones = emptyList() }) { Text("Forget phones", color = Color.White) }
+        }
     }
 }
 
