@@ -413,6 +413,21 @@ class Prefs(context: Context) {
         get() = sp.getInt("update_latest", 0)
         set(v) = sp.edit().putInt("update_latest", v).apply()
 
+    /** Download new versions by themselves, and install them while the app isn't in use. */
+    var autoUpdate: Boolean
+        get() = sp.getBoolean("auto_update", true)
+        set(v) = sp.edit().putBoolean("auto_update", v).apply()
+
+    /** A Fire TV this phone has put Streambox on. */
+    var fireTvAddress: String
+        get() = sp.getString("fire_tv", "") ?: ""
+        set(v) = sp.edit().putString("fire_tv", v).apply()
+
+    /** This phone's identity for Android's debugging connection; a Fire TV remembers it once you allow it. */
+    var adbKey: String?
+        get() = sp.getString("adb_key", null)
+        set(v) = sp.edit().putString("adb_key", v).apply()
+
     /** The build you tapped "Later" on, so the notice doesn't nag. */
     var updateDismissed: Int
         get() = sp.getInt("update_dismissed", 0)

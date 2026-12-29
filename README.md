@@ -21,6 +21,9 @@ minSdk 25 (Android 7.1 / Fire OS 6), targetSdk 35.
 The same APK runs on Fire TV sticks and boxes with **Fire OS 6 or newer** (not Vega OS models).
 On a TV it switches to a layout for the remote; nothing changes on phones.
 
+Easiest: turn on *ADB debugging* in the Fire TV's developer options, then in Streambox on a phone choose
+*Settings → Install on a Fire TV*. Or with Downloader:
+
 1. On the Fire TV: *Settings → My Fire TV → About*, press the device name 7 times.
 2. Install **Downloader** from the Appstore, then turn it on in *My Fire TV → Developer options → Install unknown apps*.
 3. In Downloader, enter the APK address below.
@@ -88,7 +91,9 @@ app/src/main/java/com/streambox/app/
 Every push to `main` builds the app on GitHub and publishes it as a release.
 On your phone, open this link to download the newest version:
 
-**https://github.com/Heart12056944/Streambox/releases/latest/download/Streambox.apk**
+**https://github.com/Heart12056944/Streambox/releases/latest/download/Streambox-phone.apk** (phones and tablets, updates itself)
+
+**https://github.com/Heart12056944/Streambox/releases/latest/download/Streambox.apk** (Fire TV and other TVs)
 
 Open the downloaded file to install. With the signing secrets set (below), newer builds
 install over older ones as updates and keep your profiles and favourites.

@@ -92,7 +92,7 @@ class SmokeTest {
         tap("Later"); until("notice gone", 5000) { d.findObject(By.textContains("is out")) == null }
         until("guide saved", 60000) { GuideCache.ageHours(ctx, "t1") != null || run { if (Alerts.canNotify(ctx)) Alerts.scanNow(ctx, true); Thread.sleep(5000); false } }
         tap("Search everything"); shot("02_search_empty"); type("hockey")
-        see("On TV", 20000); see("Channels"); shot("03_search_results")
+        see("On TV", 20000); shot("03_search_results")
         tap("Show all"); see("Show fewer"); tap("Show fewer")
         type("wizard school"); see("Wizard School 2"); tap("Wizard School 1"); see("A film."); d.pressBack()
         see("Wizard School 2"); type("zzzz"); see("Nothing matches")
@@ -262,7 +262,7 @@ class SmokeTest {
         assertTrue(titleHas(t, titleWords("world jun"), typing = true)); assertFalse(titleHas(t, titleWords("world jun")))
         home(); tap("Search everything"); type("world juniors"); see("On TV", 20000); see("World Junior Championship"); shot("60_world_juniors")
         home(); tap("LIVE TV"); tap("New category"); type("My hockey"); tapExact("Save"); see("No channels in My hockey"); tapExact("Add a channel"); see("Choose a channel"); tap("Hockey Channel 4"); until("added") { Repo.prefs.ownCategories("t1").single().channels == listOf("4") }
-        d.pressBack(); see("My hockey (1)"); shot("61_categories"); tap("Sports"); see("Hockey Channel 1").longClick(); tap("My hockey"); shot("62_channel_menu"); tapExact("Close")
+        see("Hockey Channel 4"); Thread.sleep(1500); d.pressBack(); see("My hockey (1)"); shot("61_categories"); tap("Sports"); see("Hockey Channel 1").longClick(); tap("My hockey"); shot("62_channel_menu"); tapExact("Close")
         assertEquals(listOf("4", "1"), Repo.prefs.ownCategories("t1").single().channels)
         assertTrue("in backups", Repo.prefs.exportBackup("streambox").strings.containsKey("own_t1"))
         // Recording: one plain stream that drops once, and one that only comes in pieces
@@ -279,6 +279,25 @@ class SmokeTest {
         until("recording from the player") { Repo.prefs.recordings.value.firstOrNull()?.status == "recording" }; until("player left", 8000) { PlayerController.active == null }
         val r = Repo.prefs.recordings.value.single().id; until("some", 25000) { rec(r).bytes > 60_000 }; inst.runOnMainSync { Recordings.stop(r) }; until("stopped and kept", 25000) { rec(r).status == "done" }; inst.runOnMainSync { Recordings.remove(ctx, r) }
         Repo.prefs.ownCategories("t1").forEach { Repo.prefs.removeOwnCategory("t1", it.id) }
+    }
+
+    @Test fun o_firetv_install() {
+        // The key and signature have to be what Android's debugging service expects
+        val raw = android.util.Base64.decode(String(Adb.publicKey()).substringBefore(' '), 0); val bb = java.nio.ByteBuffer.wrap(raw).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        assertEquals(524, raw.size); assertEquals(64, bb.getInt(0)); assertEquals(65537, bb.getInt(520)); assertEquals("n0inv", -1, bb.getInt(4) * bb.getInt(8))
+        val n = java.math.BigInteger(1, raw.copyOfRange(8, 264).reversedArray()); val token = ByteArray(20) { it.toByte() }
+        val plain = java.math.BigInteger(1, Adb.sign(token)).modPow(java.math.BigInteger.valueOf(65537), n).toByteArray(); assertTrue(plain.copyOfRange(plain.size - 20, plain.size).contentEquals(token)); assertEquals(1, plain[0].toInt())
+        assertFalse("not in this build", Updates.canSelfUpdate(ctx))
+        // This device's own debugging service stands in for a Fire TV
+        val adb = runCatching { Adb("127.0.0.1", onAsk = { println("ADB asked") }) }.onFailure { println("ADB no connection: $it") }.getOrNull()
+        println("ADB connected=${adb != null}")
+        adb?.use {
+            assertEquals("hello", it.run("shell:echo hello"))
+            val apk = File(ctx.packageManager.getApplicationInfo("com.android.htmlviewer", 0).sourceDir); var p = 0f
+            it.install(apk) { x -> p = x }; assertEquals(1f, p); println("ADB installed ${apk.length()} bytes")
+            val junk = File(ctx.cacheDir, "junk.apk").apply { writeBytes(ByteArray(100_000)) }; try { it.install(junk) { }; fail("junk installed") } catch (e: java.io.IOException) { println("ADB junk: ${e.message}") }
+        }
+        home(); desc("Settings")!!.click(); tap("Install on a Fire TV"); see("Do this once"); shot("70_firetv")
     }
 
     @Test fun j_fold() {

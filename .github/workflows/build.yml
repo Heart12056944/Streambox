@@ -41,12 +41,17 @@ jobs:
         run: |
           ./gradlew assembleRelease --stacktrace
           cp app/build/outputs/apk/release/app-release.apk Streambox.apk
+          ./gradlew assembleRelease -PselfUpdate --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk Streambox-phone.apk
+          B=$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)
+          "$B/aapt2" dump permissions Streambox-phone.apk | grep -q REQUEST_INSTALL_PACKAGES
+          ! "$B/aapt2" dump permissions Streambox.apk | grep -q REQUEST_INSTALL_PACKAGES
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: Streambox-apk
-          path: Streambox.apk
+          path: Streambox*.apk
 
       - name: Publish release
         uses: softprops/action-gh-release@v2
@@ -55,6 +60,8 @@ jobs:
           name: Streambox 1.0.${{ github.run_number }}
           body: |
             Built from ${{ github.sha }}.
-            On your phone, download **Streambox.apk** below and open it to install or update.
-          files: Streambox.apk
+            **Streambox-phone.apk** is for phones and tablets. **Streambox.apk** is for Fire TV and other TVs.
+          files: |
+            Streambox.apk
+            Streambox-phone.apk
           make_latest: true

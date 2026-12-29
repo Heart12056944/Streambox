@@ -42,6 +42,8 @@ android {
             signingConfig = signingConfigs.getByName(if (hasReleaseKey) "streambox" else "debug")
         }
     }
+    // The phone download can update itself; the one for Fire TV doesn't ask for that permission.
+    if (project.hasProperty("selfUpdate")) sourceSets["release"].manifest.srcFile("src/selfupdate/AndroidManifest.xml")
     // Fail the build if code uses something older Fire TV Sticks don't have.
     lint { fatal += "NewApi" }
 

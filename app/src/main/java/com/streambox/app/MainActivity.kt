@@ -212,7 +212,8 @@ fun AppNav(searchKey: Int = 0) {
             }
 
             composable("downloads") { DownloadsScreen(onBack = { nav.popBackStack() }) }
-            composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onPair = { nav.navigate("pair") }) }
+            composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onPair = { nav.navigate("pair") }, onFireTv = { nav.navigate("firetv") }) }
+            composable("firetv") { FireTvInstallScreen(onBack = { nav.popBackStack() }) }
             composable("pair") {
                 PairScreen(onBack = { nav.popBackStack() }) { p -> nav.popBackStack(); nav.navigate("home/${p.id}") }
             }

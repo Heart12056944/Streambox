@@ -3,6 +3,7 @@ package com.streambox.app.ui
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -136,17 +137,30 @@ fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
 fun rememberUpdateAction(): () -> Unit {
     val ctx = LocalContext.current
     var how by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
     if (how) AlertDialog(
         onDismissRequest = { how = false },
         title = { Text("Updating on your ${Tv.name}") },
-        text = { Text("Open the Downloader app and enter the same address or code you used to install Streambox:\n\n${Updates.APK_URL.removePrefix("https://")}\n\nIt installs over this version and keeps everything.") },
+        text = { Text("Easiest: in Streambox on your phone, open Settings and choose \"Install on a Fire TV\".\n\nOr open the Downloader app and enter the same address or code you used to install Streambox:\n\n${Updates.APK_URL.removePrefix("https://")}\n\nIt installs over this version and keeps everything.") },
         confirmButton = { TextButton(onClick = { how = false }) { Text("OK") } },
     )
-    return { if (Tv.on) how = true else openUpdate(ctx) }
+    return {
+        val ready = Updates.ready.value
+        when {
+            Tv.on -> how = true
+            !Updates.canSelfUpdate(ctx) -> openUpdate(ctx)
+            Build.VERSION.SDK_INT >= 26 && !ctx.packageManager.canRequestPackageInstalls() -> {
+                Toast.makeText(ctx, "Turn this on for Streambox, then press Install again", Toast.LENGTH_LONG).show()
+                runCatching { ctx.startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${ctx.packageName}"))) }
+            }
+            ready != null -> Updates.install(ctx.applicationContext, ready)
+            else -> scope.launch { Updates.newer.value?.let { n -> Updates.download(ctx.applicationContext, n); Updates.ready.value?.let { Updates.install(ctx.applicationContext, it) } } }
+        }
+    }
 }
 
 private fun openUpdate(ctx: Context) {
-    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updates.APK_URL))) }
+    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updates.PHONE_URL))) }
         .onFailure { Toast.makeText(ctx, "Couldn't open your browser", Toast.LENGTH_SHORT).show() }
 }
 
@@ -162,9 +176,11 @@ fun UpdateNotice() {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF14283A)).padding(start = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Version 1.0.$n is out", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        val got by Updates.downloading.collectAsState()
+        val bad by Updates.problem.collectAsState()
+        Text(bad ?: got?.let { "Downloading version 1.0.$n: ${(it * 100).toInt()}%" } ?: "Version 1.0.$n is out", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
         TextButton(onClick = { Repo.prefs.updateDismissed = n; dismissed = n }) { Text("Later", color = Pal.Muted) }
-        TextButton(onClick = get) { Text(if (Tv.on) "How to update" else "Download", color = Pal.Blue) }
+        TextButton(onClick = get) { Text(if (Tv.on) "How to update" else if (Updates.canSelfUpdate(ctx)) "Install" else "Download", color = Pal.Blue) }
     }
 }
 

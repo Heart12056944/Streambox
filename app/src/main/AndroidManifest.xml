@@ -79,6 +79,7 @@
             android:value="com.streambox.app.player.CastOptionsProvider" />
 
         <service android:name=".data.RecordService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <receiver android:name=".data.UpdateReceiver" android:exported="false" />
         <receiver android:name=".data.RecordReceiver" android:exported="false" />
         <receiver android:name=".data.AlertReceiver" android:exported="false" />
         <receiver android:name=".data.AlertBootReceiver" android:exported="true">

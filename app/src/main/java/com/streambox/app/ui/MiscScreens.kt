@@ -289,7 +289,7 @@ private fun mb(bytes: Long) = if (bytes >= 1_000_000_000) String.format("%.1f GB
 // ---------- Settings ----------
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit, onFireTv: () -> Unit) {
     val mem = rememberFocusMemory()
     var format by remember { mutableStateOf(Repo.prefs.liveFormat) }
     var use24h by remember { mutableStateOf(Repo.prefs.use24h) }
@@ -328,12 +328,24 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
             OutlinedButton(onClick = { Repo.clearCaches(); cleared = true }) { Text("Refresh", color = Color.White) }
         }
         val ctx = LocalContext.current
-        if (Tv.on) TvSetupSection(onPair) else BackupSection()
+        if (Tv.on) TvSetupSection(onPair) else {
+            Header("Fire TV")
+            Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Put Streambox on a Fire TV, or update it there, straight from this phone.", color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                Spacer(Modifier.width(12.dp))
+                OutlinedButton(onClick = onFireTv) { Text("Install on a Fire TV", color = Color.White) }
+            }
+            BackupSection()
+        }
         Header("About")
         val version = remember {
             runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
         }
         UpdateRow(version)
+        if (!Tv.on) {
+            var auto by remember { mutableStateOf(Repo.prefs.autoUpdate) }
+            if (Updates.canSelfUpdate(ctx)) OptionRow("Update automatically", "Downloads new versions on Wi-Fi and installs them while you're not using the app.", auto) { auto = it; Repo.prefs.autoUpdate = it }
+        }
         Text(
             "Streambox plays streams from an Xtream Codes compatible service you already subscribe to. It doesn't include any channels or content of its own.",
             color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -355,7 +367,7 @@ private fun UpdateRow(version: String) {
             Text(newer?.let { "Version 1.0.$it is out" } ?: result ?: "", color = if (newer != null) Pal.Blue else Pal.Muted, fontSize = 13.sp)
         }
         Spacer(Modifier.width(12.dp))
-        if (newer != null) Button(onClick = get, colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) { Text(if (Tv.on) "How to update" else "Download") }
+        if (newer != null) Button(onClick = get, colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) { Text(if (Tv.on) "How to update" else if (Updates.canSelfUpdate(ctx)) "Install" else "Download") }
         else OutlinedButton(enabled = !busy, onClick = {
             busy = true
             scope.launch {
