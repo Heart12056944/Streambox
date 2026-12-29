@@ -120,7 +120,7 @@ class PlayerController(
         }
     private var restartWhenVisible = false
 
-    private fun setPlaying(on: Boolean) {
+    private fun showPlaying(on: Boolean) {
         isPlaying = on
         Watching.playing = on && !casting && !isLocal
         onPlayingChanged()
@@ -128,7 +128,7 @@ class PlayerController(
 
     init {
         player.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) { if (!casting) setPlaying(playing) }
+            override fun onIsPlayingChanged(playing: Boolean) { if (!casting) showPlaying(playing) }
 
             override fun onPlaybackStateChanged(state: Int) {
                 if (casting) return
@@ -215,7 +215,7 @@ class PlayerController(
         when {
             stopAfterCurrent -> sleepNow()
             current?.kind == "episode" && index < items.lastIndex -> { index++; playCurrent() }
-            else -> setPlaying(false)
+            else -> showPlaying(false)
         }
     }
 
@@ -375,7 +375,7 @@ class PlayerController(
         if (!casting) return
         buffering = CastManager.buffering
         if (CastManager.playing) error = null
-        setPlaying(CastManager.playing)
+        showPlaying(CastManager.playing)
     }
 
     override fun onCastFinished() { if (casting) finished() }
@@ -383,7 +383,7 @@ class PlayerController(
     override fun onCastError(message: String) {
         if (!casting) return
         buffering = false
-        setPlaying(false)
+        showPlaying(false)
         error = message
     }
 
