@@ -3,6 +3,7 @@ python3 smoke/server.py > /tmp/server.txt 2>&1 &
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 adb shell settings put global window_animation_scale 0; adb shell settings put global transition_animation_scale 0
+adb shell settings put secure immersive_mode_confirmations confirmed
 adb logcat -c
 timeout 1200 adb shell am instrument -w -r $1 com.streambox.app.test/androidx.test.runner.AndroidJUnitRunner > /tmp/inst.txt 2>&1
 echo "=====RESULT"; grep -vE "INSTRUMENTATION_STATUS: (id|numtests|current|stream)=|^$" /tmp/inst.txt | tail -150

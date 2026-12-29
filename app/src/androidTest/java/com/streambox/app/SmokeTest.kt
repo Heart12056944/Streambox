@@ -40,8 +40,9 @@ class SmokeTest {
     }
     fun see(t: String, ms: Long = 15000): UiObject2 = d.wait(Until.findObject(By.textContains(t)), ms) ?: fail2("text \"$t\" not found")
     fun desc(t: String, ms: Long = 8000): UiObject2? = d.wait(Until.findObject(By.desc(Pattern.compile(Pattern.quote(t) + ".*"))), ms)
-    fun <T> fail2(m: String): T { shot("FAIL_" + m.filter { it.isLetterOrDigit() }.take(30)); throw AssertionError(m) }
-    fun tap(t: String, ms: Long = 15000) = see(t, ms).click()
+    fun <T> fail2(m: String): T { println("FAIL $m"); shot("FAIL_" + m.filter { it.isLetterOrDigit() }.take(30)); throw AssertionError(m) }
+    fun tap(t: String, ms: Long = 15000) { repeat(4) { try { see(t, ms).click(); return } catch (e: StaleObjectException) { Thread.sleep(300) } }; fail2<Unit>("stale $t") }
+    fun tapExact(t: String) { (d.wait(Until.findObject(By.text(t)), 8000) ?: fail2("exact $t")).click() }
     /** Presses a player button, bringing the controls up first if they've hidden. */
     fun press(b: String) {
         repeat(6) {
@@ -87,20 +88,20 @@ class SmokeTest {
     }
 
     @Test fun c_resume_movie() {
-        home(); tap("Search everything"); type("hockey movie"); tap("★ 7.5"); see("Play").click()
+        home(); tap("Search everything"); type("hockey movie"); tap("★ 7.5"); tapExact("Play")
         until("streaming") { Watching.playing }
         repeat(5) { press("Forward 10") }; Thread.sleep(1500); shot("05_player_movie")
         d.pressBack(); Thread.sleep(1500)
         val pr = Repo.prefs.progressFor("t1", "movie", "100"); assertNotNull(pr); assertTrue("pos ${pr!!.pos}", pr.pos in 45_000..75_000); assertTrue(pr.dur in 115_000..125_000)
         see("Resume"); see("Start over"); shot("06_movie_resume")
-        home(); see("Continue watching"); shot("07_home_continue"); see("Hockey Movie").click()
+        home(); see("Continue watching"); shot("07_home_continue"); tap("Hockey Movie")
         see("Resumed at", 10000); shot("08_resumed"); d.pressBack(); Thread.sleep(800)
         assertFalse(Watching.playing)
     }
 
     @Test fun d_episodes_run_on() {
         home(); tap("Search everything"); type("hockey stories"); tap("★ 8"); see("Download season 1"); shot("09_series")
-        see("Part 3").click(); until("playing") { Watching.playing }
+        tap("Part 3"); until("playing") { Watching.playing }
         repeat(5) { press("Forward 10") }
         see("S2 E1", 30000); shot("10_next_season"); Thread.sleep(1500); d.pressBack(); Thread.sleep(1500)
         assertNull(Repo.prefs.progressFor("t1", "episode", "303"))
@@ -132,7 +133,7 @@ class SmokeTest {
 
     @Test fun g_season_download() {
         runBlocking { get("/reset") }
-        home(); tap("Search everything"); type("hockey stories"); tap("★ 8"); tap("Download season 1"); see("one after another"); shot("15_season_confirm"); tap("Download")
+        home(); tap("Search everything"); type("hockey stories"); tap("★ 8"); tap("Download season 1"); see("one after another"); shot("15_season_confirm"); tapExact("Download")
         until("queued") { Repo.prefs.downloads.value.size == 3 }
         home(); tap("Downloads"); shot("16_downloads_queue")
         until("all three done", 90000) { Repo.prefs.downloads.value.count { it.status == "done" } == 3 }
@@ -142,7 +143,7 @@ class SmokeTest {
         Repo.prefs.downloads.value.forEach { assertEquals(it.total, File(it.path).length()) }
         val sizes = Repo.prefs.downloads.value.map { File(it.path).readBytes().contentHashCode() }.toSet(); assertEquals("same file intact", 1, sizes.size)
         val n = Downloads.enqueueAll(ctx, Repo.prefs.downloads.value.map { Downloads.Request(it.url, it.name, "mp4", null) }); assertEquals(0, n)
-        see("Hockey Stories S1E1").click(); see("Part 1"); Thread.sleep(3000); assertFalse("a download isn't streaming", Watching.playing); shot("18_play_download"); d.pressBack()
+        tap("Hockey Stories S1E1"); see("Part 1"); Thread.sleep(3000); assertFalse("a download isn't streaming", Watching.playing); shot("18_play_download"); d.pressBack()
     }
 
     @Test fun h_download_pauses_and_can_be_removed() {
@@ -180,7 +181,7 @@ class SmokeTest {
     @Test fun j_fold() {
         d.executeShellCommand("wm size 2076x2152"); d.executeShellCommand("wm density 390"); Thread.sleep(3000)
         try {
-            home(); shot("23_fold_home"); tap("LIVE TV"); tap("Sports"); see("Hockey Channel 1"); shot("24_fold_guide"); see("Hockey Channel 2").click()
+            home(); shot("23_fold_home"); tap("LIVE TV"); tap("Sports"); see("Hockey Channel 1"); shot("24_fold_guide"); tap("Hockey Channel 2")
             until("playing") { Watching.playing }; see("Presets")
             if (desc("Pause", 800) == null) d.click(d.displayWidth / 4, d.displayHeight / 3); shot("25_fold_player")
         } finally { d.pressBack(); d.executeShellCommand("wm size reset"); d.executeShellCommand("wm density reset") }
