@@ -196,12 +196,15 @@ class SmokeTest {
             for (a in pl) for (b in pl) if (a !== b) assertTrue("no overlap $n $big", a.x + a.w <= b.x + 0.1f || b.x + b.w <= a.x + 0.1f || a.y + a.h <= b.y + 0.1f || b.y + b.h <= a.y + 0.1f)
         }
         Repo.prefs.saveMulti("t1", MultiSetup())
-        home(); tap("LIVE TV"); tap("Multiscreen"); (d.wait(Until.findObject(By.desc("Add a channel")), 8000) ?: fail2("empty place")).click(); see("Choose a channel"); tap("Hockey Channel 1")
-        val c = MultiActivity.active!!; (d.wait(Until.findObject(By.desc("Add a channel")), 8000) ?: fail2("second place")).click(); see("Choose a channel"); tap("Hockey Channel 2")
+        multiPlaces(2, null, 160f, 90f).let { assertTrue("top and bottom", it[0].w == 160f && it[1].y == 45f && it[1].w == 160f) }
+        multiPlaces(3, null, 160f, 90f).let { assertTrue("one over two", it[0].w == 160f && it[1].w == 80f && it[2].x == 80f && it[2].y == 45f) }
+        multiPlaces(4, null, 160f, 90f).let { assertTrue("quarters", it.all { p -> p.w == 80f && p.h == 45f }) }
+        home(); tap("LIVE TV"); tap("Multiscreen"); see("Tick 2 to 4 channels"); tap("Hockey Channel 1"); tap("Hockey Channel 2"); shot("29_multi_pick"); tapExact("Watch 2"); until("open") { MultiActivity.active?.screens?.count { it.channel != null } == 2 }
+        val c = MultiActivity.active!!
         fun playing(): Int { var r = 0; inst.runOnMainSync { r = c.screens.count { it.player?.isPlaying == true } }; return r }
         until("two playing") { playing() == 2 }; shot("30_multi_two"); desc("Hockey Channel 2")!!.click(); until("sound moves", 4000) { c.sound == 1 }
         desc("Hockey Channel 2")!!.longClick(); tap("Make this one bigger"); until("bigger", 3000) { c.big == 1 }; Thread.sleep(800); shot("31_multi_big")
-        desc("Hockey Channel 2")!!.click(); see("Watch full screen"); shot("32_multi_menu"); tap("Add another screen"); see("Choose a channel"); tap("Hockey Channel 3"); until("three") { playing() == 3 }; shot("33_multi_three")
+        desc("Hockey Channel 2")!!.click(); see("Watch full screen"); shot("32_multi_menu"); (d.wait(Until.findObjects(By.text("Choose channels")), 5000) ?: fail2("menu")).last().click(); see("Tick 2 to 4"); tap("Hockey Channel 3"); tapExact("Watch 3"); until("three") { playing() == 3 }; shot("33_multi_three")
         d.pressBack(); until("stopped", 5000) { !Watching.playing && MultiActivity.active == null }
     }
 
@@ -253,13 +256,38 @@ class SmokeTest {
         Repo.prefs.topics.value.filter { it.label.endsWith("!") }.forEach { Repo.prefs.removeTopic(it.id) }; Repo.prefs.liveLayout = "list"
     }
 
+    @Test fun n_words_records_categories() {
+        val w = titleWords("world juniors"); val t = "2027 IIHF World Junior Championship : Canada vs. Sweden"
+        assertTrue(titleHas(t, w)); assertTrue(Topic(label = "", query = "world juniors").matches(t)); assertFalse(titleHas("World News", w)); assertFalse(titleHas("Sunday Hockey", titleWords("sun")))
+        assertTrue(titleHas(t, titleWords("world jun"), typing = true)); assertFalse(titleHas(t, titleWords("world jun")))
+        home(); tap("Search everything"); type("world juniors"); see("On TV", 20000); see("World Junior Championship"); shot("60_world_juniors")
+        home(); tap("LIVE TV"); tap("New category"); type("My hockey"); tapExact("Save"); see("No channels in My hockey"); tapExact("Add a channel"); see("Choose a channel"); tap("Hockey Channel 4"); until("added") { Repo.prefs.ownCategories("t1").single().channels == listOf("4") }
+        d.pressBack(); see("My hockey (1)"); shot("61_categories"); tap("Sports"); see("Hockey Channel 1").longClick(); tap("My hockey"); shot("62_channel_menu"); tapExact("Close")
+        assertEquals(listOf("4", "1"), Repo.prefs.ownCategories("t1").single().channels)
+        assertTrue("in backups", Repo.prefs.exportBackup("streambox").strings.containsKey("own_t1"))
+        // Recording: one plain stream that drops once, and one that only comes in pieces
+        fun rec(id: String) = Repo.prefs.recording(id)!!
+        var a = ""; var b = ""
+        inst.runOnMainSync { a = Recordings.add(ctx, "t1", "5", "Hockey Channel 5", null, "Big Game", nowSec(), nowSec() + 25).id; b = Recordings.add(ctx, "t1", "6", "Hockey Channel 6", null, "Late Game", nowSec() + 8, nowSec() + 30).id }
+        assertEquals("scheduled", rec(b).status); until("recording") { rec(a).status == "recording" && rec(a).bytes > 0 }; until("scheduled one starts") { rec(b).status == "recording" }
+        home(); tap("Downloads"); see("Recording until"); shot("63_recording")
+        until("both done", 60000) { rec(a).status == "done" && rec(b).status == "done" }; assertEquals("whole packets", 0L, File(rec(a).path).length() % 188); see("Recorded"); shot("64_recorded")
+        tap("Big Game"); until("plays back") { PlayerController.active?.let { it.isPlaying && it.current?.id == a } == true }; var dur = 0L; inst.runOnMainSync { dur = PlayerController.active!!.duration() }; println("RECORDING dur=$dur size=${rec(a).bytes} ${rec(b).bytes}"); shot("65_playback"); d.pressBack()
+        until("service gone", 8000) { !RecordService.running }; inst.runOnMainSync { Recordings.remove(ctx, a); Recordings.remove(ctx, b) }; assertTrue(Repo.prefs.recordings.value.isEmpty())
+        // From the player: with one connection the player makes way
+        home(); tap("LIVE TV"); tap("Sports"); tap("Hockey Channel 1"); until("playing") { Watching.playing }; press("Record"); see("Until it ends"); see("1 connection"); shot("66_record_dialog"); tap("For 1 hour")
+        until("recording from the player") { Repo.prefs.recordings.value.firstOrNull()?.status == "recording" }; until("player left", 8000) { PlayerController.active == null }
+        val r = Repo.prefs.recordings.value.single().id; until("some", 25000) { rec(r).bytes > 60_000 }; inst.runOnMainSync { Recordings.stop(r) }; until("stopped and kept", 25000) { rec(r).status == "done" }; inst.runOnMainSync { Recordings.remove(ctx, r) }
+        Repo.prefs.ownCategories("t1").forEach { Repo.prefs.removeOwnCategory("t1", it.id) }
+    }
+
     @Test fun j_fold() {
         d.executeShellCommand("wm size 2076x2152"); d.executeShellCommand("wm density 390"); Thread.sleep(3000)
         try {
             home(); shot("23_fold_home"); tap("LIVE TV"); tap("Sports"); see("Hockey Channel 1"); shot("24_fold_guide"); tap("Hockey Channel 2")
             until("playing") { Watching.playing }; see("Presets")
             if (desc("Pause", 800) == null) d.click(d.displayWidth / 4, d.displayHeight / 3); shot("25_fold_player")
-            Repo.prefs.saveMulti("t1", MultiSetup(listOf(Preset("1", "Hockey Channel 1"), Preset("2", "Hockey Channel 2"), Preset("3", "Hockey Channel 3")), big = 0)); d.pressBack(); home(); tap("LIVE TV"); tap("Multiscreen"); until("fold multi") { Watching.playing }; Thread.sleep(2500); shot("26_fold_multi")
+            Repo.prefs.saveMulti("t1", MultiSetup(listOf(Preset("1", "Hockey Channel 1"), Preset("2", "Hockey Channel 2"), Preset("3", "Hockey Channel 3")), big = 0)); d.pressBack(); home(); tap("LIVE TV"); tap("Multiscreen"); tapExact("Watch 3"); until("fold multi") { Watching.playing }; Thread.sleep(2500); shot("26_fold_multi")
         } finally { d.pressBack(); d.executeShellCommand("wm size reset"); d.executeShellCommand("wm density reset") }
     }
 

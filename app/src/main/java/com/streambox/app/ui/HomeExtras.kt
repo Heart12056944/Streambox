@@ -55,8 +55,9 @@ fun SearchPill(modifier: Modifier, onClick: () -> Unit) {
 fun rememberContinueWatching(pid: String): List<ProgressItem> {
     val progress by Repo.prefs.progress.collectAsState()
     val downloads by Repo.prefs.downloads.collectAsState()
-    return remember(progress, downloads, pid) {
-        continueWatching(progress, pid, downloads.filter { it.status == "done" }.map { it.id }.toSet())
+    val recordings by Repo.prefs.recordings.collectAsState()
+    return remember(progress, downloads, recordings, pid) {
+        continueWatching(progress, pid, (downloads.filter { it.status == "done" }.map { it.id } + recordings.filter { it.status == "done" }.map { it.id }).toSet())
     }
 }
 

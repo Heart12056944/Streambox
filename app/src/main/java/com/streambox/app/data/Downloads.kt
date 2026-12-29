@@ -35,7 +35,8 @@ import kotlin.coroutines.cancellation.CancellationException
 object Watching {
     @Volatile var playing = false
     @Volatile var casting = false
-    val now: Boolean get() = playing || casting
+    @Volatile var recording = false
+    val now: Boolean get() = playing || casting || recording
 }
 
 /**

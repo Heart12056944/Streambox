@@ -130,7 +130,7 @@ class TvTest {
     @Test fun c_browse_live() {
         Repo.prefs.liveLayout = "list"
         home(); expectFocus("LIVE TV"); key(OK); see("Sports"); ok("Sports"); expectFocus("Hockey Channel 1")
-        go("Hockey Channel 3"); shot("t06_list"); hold(OK); until("favourite added", 4000) { "3" in Repo.prefs.favorites("t1", "live") }
+        go("Hockey Channel 3"); shot("t06_list"); hold(OK); see("Your categories"); shot("t06b_menu"); ok("Add to favourites"); until("favourite added", 4000) { "3" in Repo.prefs.favorites("t1", "live") }
         assertNull("holding didn't also play", CastManager.listener)
         key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); until("play/pause removes it", 4000) { "3" !in Repo.prefs.favorites("t1", "live") }
         key(OK); until("playing") { Watching.playing }; key(BACK); expectFocus("Hockey Channel 3"); shot("t07_back_on_channel")
@@ -257,21 +257,20 @@ class TvTest {
 
     @Test fun k_multiscreen() {
         Repo.prefs.saveMulti("t1", MultiSetup())
-        home(); open("LIVE TV", "Multiscreen"); see("Add a channel"); shot("t50_multi_empty"); key(OK); see("Choose a channel"); Thread.sleep(800); shot("t51_multi_pick"); go("Hockey Channel 3"); key(OK)
-        val c = MultiActivity.active!!; until("first playing") { c.screens[0].player?.isPlayingNow() == true }
-        key(RIGHT); key(OK); see("Choose a channel"); go("Hockey Channel 4"); key(OK); until("both playing") { c.screens.all { it.player?.isPlayingNow() == true } }; shot("t52_multi_two")
+        home(); open("LIVE TV", "Multiscreen"); see("Tick 2 to 4 channels"); expectFocus("Hockey Channel 1"); ok("Hockey Channel 3"); ok("Hockey Channel 4"); shot("t51_multi_pick"); go("Watch 2"); key(OK)
+        until("both playing") { MultiActivity.active?.screens?.let { l -> l.size == 2 && l.all { it.player?.isPlayingNow() == true } } == true }; val c = MultiActivity.active!!; Thread.sleep(1000); key(UP, 2); key(DOWN); shot("t52_multi_two")
         assertEquals(0, c.sound); assertEquals(listOf(true, false), c.hears())
         key(OK); until("sound moves", 4000) { c.sound == 1 }; until("only one with sound", 8000) { c.hears() == listOf(false, true) }
-        key(OK); see("Watch full screen"); shot("t53_multi_menu"); ok("Add another screen"); see("Choose a channel"); go("Hockey Channel 5"); key(OK)
+        key(OK); see("Watch full screen"); shot("t53_multi_menu"); ok("Choose channels"); see("Tick 2 to 4"); Thread.sleep(800); ok("Hockey Channel 5"); go("Watch 3"); key(OK)
         until("three playing") { c.screens.size == 3 && c.screens.all { it.player?.isPlayingNow() == true } }; shot("t54_multi_three")
-        key(KeyEvent.KEYCODE_MENU); ok("Add another screen"); see("Choose a channel"); go("Hockey Channel 6"); key(OK)
+        Thread.sleep(1500); key(KeyEvent.KEYCODE_MENU); ok("Choose channels"); see("Tick 2 to 4"); Thread.sleep(800); ok("Hockey Channel 6"); go("Watch 4"); key(OK)
         until("four playing") { c.screens.size == 4 && c.screens.all { it.player?.isPlayingNow() == true } }; shot("t55_multi_four")
-        hold(OK); ok("Make this one bigger"); until("bigger", 3000) { c.big != null }; Thread.sleep(1000); shot("t56_multi_big")
+        Thread.sleep(1500); hold(OK); ok("Make this one bigger"); until("bigger", 3000) { c.big != null }; Thread.sleep(1000); shot("t56_multi_big")
         hold(OK); ok("Remove this screen"); until("removed", 3000) { c.screens.size == 3 }
         key(OK, 1); if (d.wait(Until.findObject(By.text("Watch full screen")), 1500) == null) key(OK); ok("Watch full screen")
         until("full screen") { PlayerController.active != null && Watching.playing }; Thread.sleep(2000); key(BACK); until("back in multiscreen") { MultiActivity.active?.screens?.any { it.player?.isPlayingNow() == true } == true }; Thread.sleep(1500)
         key(BACK); until("left", 6000) { MultiActivity.active == null && !Watching.playing }; assertEquals(3, Repo.prefs.multi("t1")!!.channels.size)
-        open("Sports"); ok("Hockey Channel 2"); until("playing") { Watching.playing }; val was = ctl().current!!.id; key(OK); ok("Multiscreen"); until("from the player") { MultiActivity.active?.screens?.first()?.channel?.id == was }; key(BACK)
+        open("Sports"); ok("Hockey Channel 2"); until("playing") { Watching.playing }; val was = ctl().current!!.id; key(OK); ok("Multiscreen"); see("Tick 2 to 4"); Thread.sleep(800); ok(if (was == "3") "Hockey Channel 4" else "Hockey Channel 3"); go("Watch 2"); key(OK); until("from the player") { MultiActivity.active?.screens?.first()?.channel?.id == was }; key(BACK)
     }
     fun androidx.media3.exoplayer.ExoPlayer.isPlayingNow(): Boolean { var r = false; main { r = isPlaying }; return r }
     fun MultiController.hears(): List<Boolean> { var r = emptyList<Boolean>(); main { r = screens.map { it.player?.currentTracks?.isTypeSelected(1) == true } }; return r }

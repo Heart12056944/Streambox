@@ -272,7 +272,7 @@ fun FocusCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
-    fav: Boolean = false,
+    onFav: (() -> Unit)? = null,
     shape: Shape = RoundedCornerShape(16.dp),
     color: Color = Pal.Card,
     content: @Composable BoxScope.() -> Unit,
@@ -281,7 +281,7 @@ fun FocusCard(
     val focused by source.collectIsFocusedAsState()
     Box(
         modifier
-            .remoteLongPress(onLongClick, fav)
+            .remoteLongPress(onLongClick, onFav)
             .clip(shape)
             .background(if (focused) Pal.CardFocused else color)
             .combinedClickable(

@@ -11,6 +11,10 @@
     <!-- Watch alerts: fire 15 minutes before a programme, and survive reboots -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Recordings have to start on time -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
     <!-- One app for phones and TVs: neither a touchscreen nor a TV is required -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
@@ -74,6 +78,8 @@
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
             android:value="com.streambox.app.player.CastOptionsProvider" />
 
+        <service android:name=".data.RecordService" android:exported="false" android:foregroundServiceType="dataSync" />
+        <receiver android:name=".data.RecordReceiver" android:exported="false" />
         <receiver android:name=".data.AlertReceiver" android:exported="false" />
         <receiver android:name=".data.AlertBootReceiver" android:exported="true">
             <intent-filter>

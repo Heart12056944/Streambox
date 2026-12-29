@@ -37,9 +37,7 @@ import org.xmlpull.v1.XmlPullParser
 import java.io.BufferedInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.time.LocalDateTime
 import java.time.ZoneOffset
-import java.time.format.DateTimeFormatter
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import java.util.zip.GZIPInputStream
@@ -81,12 +79,32 @@ data class ScanStatus(
     val message: String? = null,
 )
 
+private val accents = Regex("\\p{M}+")
+private val gaps = Regex("[^a-z0-9]+")
+
 /** Lower-case words with accents removed: "Montréal: Tiger-Cats" → [montreal, tiger, cats]. */
-fun titleWords(text: String): List<String> =
-    java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
-        .replace(Regex("\\p{M}+"), "")
-        .split(Regex("[^a-z0-9]+"))
-        .filter { it.isNotEmpty() }
+fun titleWords(text: String): List<String> {
+    val low = text.lowercase()
+    val plain = if (low.all { it.code < 128 }) low else accents.replace(java.text.Normalizer.normalize(low, java.text.Normalizer.Form.NFD), "")
+    return plain.split(gaps).filter { it.isNotEmpty() }
+}
+
+/** Whole words, singular or plural either way: "juniors" finds "Junior", but "sun" doesn't find "Sunday". */
+fun sameWord(a: String, b: String): Boolean {
+    if (a == b) return true
+    val (short, long) = if (a.length < b.length) a to b else b to a
+    return short.length > 2 && (long == "${short}s" || long == "${short}es")
+}
+
+/**
+ * The one rule for finding shows, in search and in alerts: every word has to be in the title.
+ * While you're still typing, the last word may be unfinished ([typing]).
+ */
+fun titleHas(title: String, words: List<String>, typing: Boolean = false): Boolean {
+    if (words.isEmpty()) return false
+    val t = titleWords(title)
+    return words.withIndex().all { (i, q) -> t.any { sameWord(q, it) || typing && i == words.lastIndex && it.startsWith(q) } }
+}
 
 private val queryPart = Regex("\"([^\"]+)\"|([^\\s\"]+)")
 
@@ -98,9 +116,8 @@ private val queryPart = Regex("\"([^\"]+)\"|([^\\s\"]+)")
  */
 fun Topic.matches(title: String): Boolean {
     val t = titleWords(title)
-    fun same(q: String, w: String) = w == q || w == "${q}s" || w == "${q}es"
     fun phraseAt(p: List<String>, at: Int) = p.indices.all { k ->
-        if (k == p.lastIndex) same(p[k], t[at + k]) else p[k] == t[at + k]
+        if (k == p.lastIndex) sameWord(p[k], t[at + k]) else p[k] == t[at + k]
     }
     return query.split('|').any { alt ->
         val phrases = queryPart.findAll(alt).flatMap { m ->
@@ -258,12 +275,35 @@ object Alerts {
         WorkManager.getInstance(ctx).enqueueUniquePeriodicWork(PERIODIC, policy, req)
     }
 
-    /** [guide] = also run when there are no topics, just to refresh the saved guide. */
-    fun scanNow(ctx: Context, guide: Boolean = false) {
+    /** What the guide download is up to, or null when it isn't running. */
+    val progress = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    private val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Default)
+    private var job: kotlinx.coroutines.Job? = null
+    private var again = false
+
+    /**
+     * Checks topics against the guide, downloading it first if the saved one is old. [guide] = also run
+     * when there are no topics, just to refresh the saved guide; [fresh] = download it whatever its age.
+     *
+     * A download that's under way is never restarted: on a slow stick it would never get to the end. While
+     * the app is open it runs here, because Android stops background jobs after ten minutes.
+     */
+    @Synchronized
+    fun scanNow(ctx: Context, guide: Boolean = false, fresh: Boolean = false) {
+        val app = ctx.applicationContext
+        val metered = app.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered
+        if (Foreground.visible.value && !(Repo.prefs.alertsWifiOnly && metered)) {
+            if (job?.isActive == true) { if (!guide) again = true; return }
+            job = scope.launch {
+                AlertScanner.scan(app, guide, fresh)
+                while (synchronized(Alerts) { again.also { again = false } }) AlertScanner.scan(app, guide)
+            }
+            return
+        }
         val req = OneTimeWorkRequestBuilder<EpgScanWorker>()
             .setInputData(androidx.work.workDataOf("guide" to guide))
             .setConstraints(constraints()).build()
-        WorkManager.getInstance(ctx).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, req)
+        WorkManager.getInstance(ctx).enqueueUniqueWork(NOW, if (guide) ExistingWorkPolicy.KEEP else ExistingWorkPolicy.APPEND_OR_REPLACE, req)
     }
 
     /** "running", "waiting" (for a network) or null. */
@@ -296,7 +336,14 @@ class EpgScanWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
 object AlertScanner {
     private const val HORIZON_HOURS = 36
 
-    suspend fun scan(ctx: Context, refreshGuide: Boolean = false) {
+    private val one = kotlinx.coroutines.sync.Mutex()
+
+    suspend fun scan(ctx: Context, refreshGuide: Boolean = false, fresh: Boolean = false) {
+        one.lock()
+        try { scanOnce(ctx, refreshGuide, fresh) } finally { Alerts.progress.value = null; one.unlock() }
+    }
+
+    private suspend fun scanOnce(ctx: Context, refreshGuide: Boolean, fresh: Boolean) {
         val prefs = Repo.prefs
         val topics = prefs.topics.value.filter { it.enabled }
         if (topics.isEmpty() && !refreshGuide) {
@@ -337,14 +384,31 @@ object AlertScanner {
                     ?: AlertMatch(key, p.id, topic.id, topic.label, title, start, end, merged)
             }
 
+            // The same titles come up again and again, so each is only compared once.
+            val known = HashMap<String, Topic?>()
+            fun check(channel: String, title: String, start: Long, end: Long) {
+                if (topics.isEmpty() || end <= now) return
+                if (known.size > 20_000) known.clear()
+                val topic = known.getOrPut(title) { topics.firstOrNull { it.matches(title) } } ?: return
+                add(topic, title, start, end, byEpg[channel.lowercase()] ?: emptyList())
+            }
+
+            val age = GuideCache.ageHours(ctx, p.id)
+            if (!fresh && age != null && age < 6) { // recent enough: no need for another big download
+                GuideCache.forEach(ctx, p.id, ::check)
+                anyOk = true
+                continue
+            }
+
             val saved = GuideCache.writer(ctx, p.id)
             try {
                 var programmes = 0
+                Alerts.progress.value = "Downloading the TV guide…"
                 readXmltv(client.xmltvUrl()) { channel, title, start, end ->
-                    programmes++
-                    if (end > now - 3600 && start < horizon) saved.add(channel, start, end, title)
-                    val topic = topics.firstOrNull { it.matches(title) } ?: return@readXmltv
-                    add(topic, title, start, end, byEpg[channel.lowercase()] ?: emptyList())
+                    if (++programmes % 5000 == 0) Alerts.progress.value = "Downloading the TV guide: ${"%,d".format(programmes)} listings so far"
+                    if (end <= now - 3600 || start >= horizon) return@readXmltv
+                    saved.add(channel, start, end, title)
+                    check(channel, title, start, end)
                 }
                 if (programmes == 0) throw IOException("the full guide was empty")
                 saved.commit()
@@ -353,6 +417,13 @@ object AlertScanner {
                 saved.abort()
                 throw e
             } catch (e: Exception) {
+                // Cut off part-way: what did arrive is better than nothing.
+                if (saved.count > 0 && age == null) {
+                    saved.commit(partial = true)
+                    notes += "${p.name}: the guide download was cut off (${e.message}), so some channels are missing"
+                    anyOk = true
+                    continue
+                }
                 saved.abort()
                 // Fall back to the per-channel guide for favourite channels.
                 val favStreams = streams.filter { it.id in favs }
@@ -452,16 +523,20 @@ object AlertScanner {
             }
         }
 
-    private val xmltvFormat = DateTimeFormatter.ofPattern("yyyyMMddHHmmss")
+    private val days = HashMap<String, Long>()
+    private val offsets = HashMap<String, Int>()
 
-    /** "20261225180000 +0000" → epoch seconds (no offset = UTC). */
+    /** "20261225180000 +0000" → epoch seconds (no offset = UTC). Runs a million times per guide, so it's kept quick. */
     private fun parseXmltvTime(s: String?): Long {
         if (s.isNullOrBlank() || s.length < 14) return 0
         return try {
-            val local = LocalDateTime.parse(s.substring(0, 14), xmltvFormat)
+            fun two(i: Int) = (s[i] - '0') * 10 + (s[i + 1] - '0')
+            val day = days.getOrPut(s.substring(0, 8)) {
+                java.time.LocalDate.of(s.substring(0, 4).toInt(), two(4), two(6)).toEpochDay()
+            }
             val off = s.substring(14).trim()
-            val offset = if (off.isEmpty()) ZoneOffset.UTC else ZoneOffset.of(off)
-            local.toEpochSecond(offset)
+            val offset = if (off.isEmpty()) 0 else offsets.getOrPut(off) { ZoneOffset.of(off).totalSeconds }
+            day * 86_400 + two(8) * 3600 + two(10) * 60 + two(12) - offset
         } catch (e: Exception) {
             0
         }
@@ -604,5 +679,6 @@ class AlertBootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         AlertAlarms.schedule(ctx, Repo.prefs.alertMatches.value + Repo.prefs.eventAlerts.value)
         if (Repo.prefs.topics.value.any { it.enabled }) Alerts.scanNow(ctx)
+        Recordings.resume(ctx)
     }
 }

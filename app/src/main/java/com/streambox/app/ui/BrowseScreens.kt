@@ -47,6 +47,9 @@ import com.streambox.app.Tv
 import com.streambox.app.data.GuideCache
 import com.streambox.app.data.channelEvent
 import com.streambox.app.data.fmtDate
+import com.streambox.app.data.OwnCategory
+import com.streambox.app.remoteLongPress
+import androidx.compose.foundation.combinedClickable
 import com.streambox.app.data.Category
 import com.streambox.app.rememberFocusMemory
 import com.streambox.app.tvFocus
@@ -86,6 +89,22 @@ fun CategoriesScreen(pid: String, type: String, onBack: () -> Unit, onOpen: (Str
         }
     }
     val favs by Repo.prefs.favoritesFlow(pid, type).collectAsState(initial = emptySet())
+    val allOwn by Repo.prefs.ownCategories.collectAsState()
+    val own = allOwn[pid] ?: Repo.prefs.ownCategories(pid)
+    var naming by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<OwnCategory?>(null) }
+    var renaming by remember { mutableStateOf<OwnCategory?>(null) }
+    var adding by remember { mutableStateOf<OwnCategory?>(null) }
+    if (naming) NameDialog("New category", "", onDismiss = { naming = false }) { naming = false; onOpen(Repo.prefs.addOwnCategory(pid, it).id) }
+    renaming?.let { c -> NameDialog("Rename ${c.name}", c.name, onDismiss = { renaming = null }) { renaming = null; Repo.prefs.renameOwnCategory(pid, c.id, it) } }
+    adding?.let { c -> com.streambox.app.player.ChannelPicker(pid, onDismiss = { adding = null }) { ch -> adding = null; if (ch.id !in c.channels) Repo.prefs.toggleInOwn(pid, c.id, ch.id) } }
+    editing?.let { c ->
+        MenuDialog(c.name, { editing = null }) {
+            MenuLine("Add a channel", first = true) { editing = null; adding = c }
+            MenuLine("Rename") { editing = null; renaming = c }
+            MenuLine("Delete this category", Pal.Red) { editing = null; Repo.prefs.removeOwnCategory(pid, c.id) }
+        }
+    }
     val label = when (type) { "live" -> "Live TV Categories"; "movie" -> "Movie Categories"; else -> "Series Categories" }
     val count = loader.value?.second
 
@@ -104,14 +123,21 @@ fun CategoriesScreen(pid: String, type: String, onBack: () -> Unit, onOpen: (Str
                 }
                 item { CategoryRow("⭐  Favorites (${favs.size})", Modifier.tvFocus(mem, CAT_FAV)) { onOpen(CAT_FAV) } }
                 if (type != "series") item { CategoryRow("🕘  Recently watched", Modifier.tvFocus(mem, CAT_RECENT)) { onOpen(CAT_RECENT) } }
+                if (type == "live") {
+                    items(own, key = { it.id }) { c ->
+                        CategoryRow("📁  ${c.name} (${c.channels.size})", Modifier.tvFocus(mem, c.id), onLong = { editing = c }) { onOpen(c.id) }
+                    }
+                    item { CategoryRow("➕  New category", Modifier.tvFocus(mem, "new")) { naming = true } }
+                }
                 items(cats, key = { it.id }) { c -> CategoryRow(c.name, Modifier.tvFocus(mem, c.id)) { onOpen(c.id) } }
             }
         }
     }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun CategoryRow(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun CategoryRow(text: String, modifier: Modifier = Modifier, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
     Text(
@@ -123,7 +149,8 @@ private fun CategoryRow(text: String, modifier: Modifier = Modifier, onClick: ()
         modifier = modifier
             .fillMaxWidth()
             .background(if (focused) Pal.CardFocused else Color.Transparent)
-            .clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
+            .remoteLongPress(onLong)
+            .combinedClickable(src, androidx.compose.foundation.LocalIndication.current, onLongClick = if (Tv.on) null else onLong, onClick = onClick)
             .padding(horizontal = 24.dp, vertical = 20.dp),
     )
 }
@@ -255,7 +282,9 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
     val gridState = rememberLazyGridState()
 
     val data = loader.value
-    val title = data?.let { categoryTitle(catId, it.second, it.first.size) } ?: "Channels"
+    val allOwn by Repo.prefs.ownCategories.collectAsState()
+    val own = (allOwn[pid] ?: Repo.prefs.ownCategories(pid)).firstOrNull { it.id == catId }
+    val title = own?.name ?: data?.let { categoryTitle(catId, it.second, it.first.size) } ?: "Channels"
 
     // Searching looks at what's on, from the saved guide: guide channel id to its next matching show.
     val guideVersion by GuideCache.version.collectAsState()
@@ -267,7 +296,7 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
     }
     fun hit(c: LiveStream) = if (s.query.isBlank()) null else hits[c.epgChannelId?.lowercase()]
 
-    val shown = remember(data, catId, favs, s.query, s.sort, s.favOnly, hits) {
+    val shown = remember(data, catId, favs, s.query, s.sort, s.favOnly, hits, own) {
         val streams = data?.first ?: return@remember emptyList<LiveStream>()
         var list = when (catId) {
             CAT_ALL -> streams
@@ -276,7 +305,10 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                 val byId = streams.associateBy { it.id }
                 Repo.prefs.recents(pid).filter { it.type == "live" }.mapNotNull { byId[it.id] }
             }
-            else -> streams.filter { it.categoryId == catId }
+            else -> if (own != null) { // in the order you added them
+                val byId = streams.associateBy { it.id }
+                own.channels.mapNotNull { byId[it] }
+            } else streams.filter { it.categoryId == catId }
         }
         if (s.favOnly) list = list.filter { it.id in favs }
         list = list.applySort(s.sort, { it.name }, { it.added })
@@ -285,13 +317,23 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
             // Shows first, soonest first. Games written in a channel's name count as shows; plain names come last.
             val words = q.split(Regex("\\s+"))
             fun has(t: String) = words.all { t.contains(it, ignoreCase = true) }
+            val typed = com.streambox.app.data.titleWords(q)
             val shows = list.filter { hit(it) != null }.sortedBy { hit(it)!!.start }
-            val games = list.filter { hit(it) == null && channelEvent(it.name)?.let { e -> has(e.title) } == true }
+            val games = list.filter { hit(it) == null && channelEvent(it.name)?.let { e -> com.streambox.app.data.titleHas(e.title, typed, typing = true) } == true }
             (shows + games + list.filter { has(it.name) }).distinctBy { it.id }
         }
     }
 
     val mem = rememberFocusMemory()
+    var menu by remember { mutableStateOf<LiveStream?>(null) }
+    var picking by remember { mutableStateOf(false) }
+    var record by remember { mutableStateOf<LiveStream?>(null) }
+    menu?.let { ch -> ChannelMenu(pid, ch, onRecord = { menu = null; record = ch }) { menu = null } }
+    record?.let { ch -> RecordDialog(pid, ch.id, ch.name, ch.icon, null) { record = null } }
+    if (picking && own != null) com.streambox.app.player.ChannelPicker(pid, onDismiss = { picking = false }) { ch ->
+        picking = false
+        if (ch.id !in own.channels) Repo.prefs.toggleInOwn(pid, own.id, ch.id)
+    }
     fun playAt(i: Int) {
         val fmt = Repo.prefs.liveFormat
         ctx.play(pid, shown.map {
@@ -303,10 +345,15 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
         BrowseBar(title, s, onBack, layoutButton = { LiveLayoutButton(s) })
         LoaderBody(loader) {
             when {
+                own != null && own.channels.isEmpty() -> MessageView(
+                    Icons.Filled.Tv, "No channels in ${own.name} yet",
+                    if (Tv.on) "Add one here, or hold OK on any channel." else "Add one here, or long-press any channel.",
+                    actionLabel = "Add a channel", onAction = { picking = true },
+                )
                 shown.isEmpty() -> MessageView(
                     Icons.Filled.Tv,
                     if (s.query.isNotBlank()) "Nothing on matches \"${s.query}\"" else "Nothing here yet",
-                    if (catId == CAT_FAV && s.query.isBlank()) { if (Tv.on) "Press ⏯ on a channel to add it to favourites." else "Long-press a channel to add it to favourites." } else null,
+                    if (catId == CAT_FAV && s.query.isBlank()) { if (Tv.on) "Press ⏯ on a channel to add it to favourites." else "Long-press a channel and choose Add to favourites." } else null,
                 )
                 s.guide && s.query.isBlank() -> EpgGuide( // results show as a list, with the show that matched
                     pid = pid,
@@ -317,6 +364,7 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                     focus = mem,
                     onPlay = { playAt(it) },
                     onToggleFav = { toggleFav(ctx, pid, "live", it.id, it.name) },
+                    onMenu = { menu = it },
                     onAlert = { title ->
                         val added = Repo.prefs.addTopic(com.streambox.app.data.Topic(label = title, query = title))
                         if (added) com.streambox.app.data.Alerts.scanNow(ctx)
@@ -335,12 +383,12 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
-                        ChannelTile(ch, client, ch.id in favs, hit(ch), Modifier.tvFocus(mem, ch.id, i == 0), { playAt(i) }) { toggleFav(ctx, pid, "live", ch.id, ch.name) }
+                        ChannelTile(ch, client, ch.id in favs, hit(ch), Modifier.tvFocus(mem, ch.id, i == 0), { playAt(i) }, { toggleFav(ctx, pid, "live", ch.id, ch.name) }) { menu = ch }
                     }
                 }
                 else -> LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
                     itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
-                        ChannelRow(ch, client, ch.id in favs, hit(ch), Modifier.tvFocus(mem, ch.id, i == 0), { playAt(i) }) { toggleFav(ctx, pid, "live", ch.id, ch.name) }
+                        ChannelRow(ch, client, ch.id in favs, hit(ch), Modifier.tvFocus(mem, ch.id, i == 0), { playAt(i) }, { toggleFav(ctx, pid, "live", ch.id, ch.name) }) { menu = ch }
                     }
                 }
             }
@@ -349,8 +397,8 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, hit: GuideCache.Hit?, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
-    FocusCard(onClick, modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong, fav = true) {
+private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, hit: GuideCache.Hit?, modifier: Modifier, onClick: () -> Unit, onFav: () -> Unit, onLong: () -> Unit) {
+    FocusCard(onClick, modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong, onFav = onFav) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             NetImage(ch.icon, Modifier.size(width = 76.dp, height = 76.dp).clip(RoundedCornerShape(4.dp)))
             Spacer(Modifier.width(16.dp))
@@ -360,7 +408,7 @@ private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, hit: 
                     if (fav) {
                         Spacer(Modifier.width(6.dp))
                         Icon(Icons.Filled.Favorite, "Remove from favourites", tint = Pal.Pink,
-                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onLong).padding(4.dp).size(18.dp))
+                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable(onClick = onFav).padding(4.dp).size(18.dp))
                     }
                 }
                 Spacer(Modifier.height(4.dp))
@@ -372,13 +420,13 @@ private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, hit: 
 }
 
 @Composable
-private fun ChannelTile(ch: LiveStream, client: XtreamClient, fav: Boolean, hit: GuideCache.Hit?, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
-    FocusCard(onClick, modifier.fillMaxWidth(), onLongClick = onLong, fav = true) {
+private fun ChannelTile(ch: LiveStream, client: XtreamClient, fav: Boolean, hit: GuideCache.Hit?, modifier: Modifier, onClick: () -> Unit, onFav: () -> Unit, onLong: () -> Unit) {
+    FocusCard(onClick, modifier.fillMaxWidth(), onLongClick = onLong, onFav = onFav) {
         Column(Modifier.padding(12.dp)) {
             Box {
                 NetImage(ch.icon, Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(6.dp)))
                 if (fav) Icon(Icons.Filled.Favorite, "Remove from favourites", tint = Pal.Pink,
-                    modifier = Modifier.align(Alignment.TopEnd).clip(RoundedCornerShape(50)).background(Color(0x88000000)).clickable(onClick = onLong).padding(6.dp).size(18.dp))
+                    modifier = Modifier.align(Alignment.TopEnd).clip(RoundedCornerShape(50)).background(Color(0x88000000)).clickable(onClick = onFav).padding(6.dp).size(18.dp))
             }
             Spacer(Modifier.height(8.dp))
             SlidingText(ch.name, Color.White, 15.sp, fontWeight = FontWeight.Medium)
@@ -493,7 +541,7 @@ fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> U
 
 @Composable
 private fun PosterTile(p: Poster, fav: Boolean, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
-    FocusCard(onClick, modifier.fillMaxWidth(), onLongClick = onLong, fav = true, shape = RoundedCornerShape(10.dp), color = Color.Transparent) {
+    FocusCard(onClick, modifier.fillMaxWidth(), onLongClick = onLong, onFav = onLong, shape = RoundedCornerShape(10.dp), color = Color.Transparent) {
         Column {
             Box {
                 NetImage(
@@ -515,7 +563,7 @@ private fun PosterTile(p: Poster, fav: Boolean, modifier: Modifier, onClick: () 
 
 @Composable
 private fun PosterRow(p: Poster, fav: Boolean, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
-    FocusCard(onClick, modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong, fav = true) {
+    FocusCard(onClick, modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong, onFav = onLong) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             NetImage(p.image, Modifier.width(60.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)),
                 fallback = Icons.Filled.Movie, contentScale = ContentScale.Crop, background = Color(0xFF1A1A1A))

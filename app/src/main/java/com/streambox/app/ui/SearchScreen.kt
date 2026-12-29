@@ -39,6 +39,9 @@ import com.streambox.app.data.LiveStream
 import com.streambox.app.data.Repo
 import com.streambox.app.data.SeriesItem
 import com.streambox.app.data.VodStream
+import com.streambox.app.data.channelEvent
+import com.streambox.app.data.titleHas
+import com.streambox.app.data.titleWords
 import com.streambox.app.data.fmtDate
 import com.streambox.app.data.fmtTime
 import com.streambox.app.data.nowSec
@@ -48,8 +51,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-/** A programme from the guide, with every channel showing it at that time. */
-private class ShowHit(val title: String, val start: Long, val end: Long, val channels: List<LiveStream>)
+/** One channel with something matching, on now or later. */
+private class ShowHit(val title: String, val start: Long, val end: Long, val channel: LiveStream, val timed: Boolean = true)
 
 private class Results(
     val query: String,
@@ -79,6 +82,12 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
     var open by rememberSaveable { mutableStateOf("") } // the section showing all its results
     val listState = rememberLazyListState()
     var detail by remember { mutableStateOf<ShowHit?>(null) }
+    var record by remember { mutableStateOf<ShowHit?>(null) }
+    val guideNow by Alerts.progress.collectAsState()
+    val lastScan by Repo.prefs.scanStatus.collectAsState()
+    val noGuide = guideNow?.let { "$it. TV listings appear here when it's done." }
+        ?: lastScan.message?.let { "TV listings aren't available: $it" }
+        ?: "The TV guide hasn't downloaded yet, so TV listings aren't included."
     val mem = rememberFocusMemory()
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(listState.isScrollInProgress) { if (listState.isScrollInProgress) keyboard?.hide() }
@@ -97,10 +106,15 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
         delay(250) // wait for a pause in typing
         value = withContext(Dispatchers.Default) {
             val byEpg = live.orEmpty().filter { !it.epgChannelId.isNullOrBlank() }.groupBy { it.epgChannelId!!.lowercase() }
-            val shows = GuideCache.search(ctx, pid, words)
-                .groupBy { it.title.lowercase() to it.start }.values
-                .map { g -> ShowHit(g[0].title, g[0].start, g[0].end, g.flatMap { byEpg[it.channel].orEmpty() }.distinctBy { it.id }) }
-                .filter { it.channels.isNotEmpty() }.take(LONG)
+            val typed = titleWords(query)
+            // Every channel gets its own line, soonest first
+            val listed = GuideCache.search(ctx, pid, words).flatMap { h -> byEpg[h.channel].orEmpty().map { ShowHit(h.title, h.start, h.end, it) } }
+            // Games written in a channel's name, for channels with no guide
+            val named = live.orEmpty().mapNotNull { ch ->
+                val e = channelEvent(ch.name)?.takeIf { titleHas(it.title, typed, typing = true) } ?: return@mapNotNull null
+                ShowHit(e.title, e.start ?: Long.MAX_VALUE, (e.start ?: 0) + 3 * 3600, ch, e.start != null)
+            }
+            val shows = (listed + named).distinctBy { it.channel.id to it.start }.sortedBy { it.start }.take(500)
             Results(
                 query.trim(),
                 searchByName(live.orEmpty(), words) { it.name }.take(LONG),
@@ -109,6 +123,12 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
                 searchByName(series.orEmpty(), words) { it.name }.take(LONG),
             )
         }
+    }
+
+    fun alertFor(q: String) {
+        val added = Repo.prefs.addTopic(com.streambox.app.data.Topic(label = q, query = q))
+        if (added) { Alerts.scanNow(ctx); askNotifications() }
+        Toast.makeText(ctx, if (added) "You'll get an alert whenever \"$q\" is on, on any channel" else "Already on your alert list", Toast.LENGTH_LONG).show()
     }
 
     fun watch(chans: List<LiveStream>, i: Int) {
@@ -129,45 +149,49 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
             r == null -> MessageView(Icons.Filled.Search, "Search everything", "Channels, movies, series, and what's coming up on TV.")
             r.channels.isEmpty() && r.shows.isEmpty() && r.movies.isEmpty() && r.series.isEmpty() ->
                 if (loading) Box(Modifier.fillMaxSize()) else MessageView(Icons.Filled.Search, "Nothing matches \"${r.query}\"",
-                    if (hasGuide) null else "The programme guide is still downloading, so TV listings aren't included yet.")
+                    if (hasGuide) null else noGuide)
             else -> LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 32.dp)) {
                 item(key = "alert") {
-                    TextButton(onClick = {
-                        val added = Repo.prefs.addTopic(com.streambox.app.data.Topic(label = r.query, query = r.query))
-                        if (added) { Alerts.scanNow(ctx); askNotifications() }
-                        Toast.makeText(ctx, if (added) "You'll get an alert whenever \"${r.query}\" is on, on any channel" else "Already on your alert list", Toast.LENGTH_LONG).show()
+                    TextButton(onClick = { alertFor(r.query)
                     }, modifier = Modifier.padding(start = 8.dp, top = 8.dp)) { Text("🔔  Alert me whenever \"${r.query}\" is on", color = Pal.Blue, fontSize = 15.sp) }
                 }
-                section("On TV", r.shows, open, { open = it }, { "${it.title}|${it.start}" }) { h ->
-                    val on = h.start <= nowSec()
-                    ResultRow(Modifier.tvFocus(mem, "t${h.title}|${h.start}"), h.channels[0].icon, Icons.Filled.Tv, false, h.title,
-                        (if (on) "On now" else whenLabel(h.start)) + " · " + h.channels[0].name +
-                            if (h.channels.size > 1) " +${h.channels.size - 1} more" else "",
-                        subtitleColor = if (on) Pal.Blue else Pal.Muted) { if (on) watch(h.channels, 0) else detail = h }
+                section("On TV", r.shows, open, { open = it }, { "${it.channel.id}|${it.start}" }, short = 12) { h ->
+                    val on = h.timed && h.start <= nowSec()
+                    ResultRow(Modifier.tvFocus(mem, "t${h.channel.id}|${h.start}").remoteLongPress({ alertFor(r.query) }, onFav = { alertFor(r.query) }),
+                        h.channel.icon, Icons.Filled.Tv, false, h.title,
+                        (if (!h.timed) "" else (if (on) "On now" else whenLabel(h.start)) + " · ") + h.channel.name,
+                        subtitleColor = if (on) Pal.Blue else Pal.Muted) { if (on || !h.timed) watch(listOf(h.channel), 0) else detail = h }
                 }
                 section("Channels", r.channels, open, { open = it }, { it.id }) { ch ->
-                    ResultRow(Modifier.tvFocus(mem, "c${ch.id}").remoteLongPress({ toggleFav(ctx, pid, "live", ch.id, ch.name) }, fav = true), ch.icon, Icons.Filled.Tv, false, ch.name, null) { watch(listOf(ch), 0) }
+                    ResultRow(Modifier.tvFocus(mem, "c${ch.id}").remoteLongPress({ toggleFav(ctx, pid, "live", ch.id, ch.name) }, onFav = { toggleFav(ctx, pid, "live", ch.id, ch.name) }), ch.icon, Icons.Filled.Tv, false, ch.name, null) { watch(listOf(ch), 0) }
                 }
                 section("Movies", r.movies, open, { open = it }, { it.id }) { m ->
-                    ResultRow(Modifier.tvFocus(mem, "m${m.id}").remoteLongPress({ toggleFav(ctx, pid, "movie", m.id, m.name) }, fav = true), m.icon, Icons.Filled.Movie, true, m.name, m.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onMovie(m.id) }
+                    ResultRow(Modifier.tvFocus(mem, "m${m.id}").remoteLongPress({ toggleFav(ctx, pid, "movie", m.id, m.name) }, onFav = { toggleFav(ctx, pid, "movie", m.id, m.name) }), m.icon, Icons.Filled.Movie, true, m.name, m.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onMovie(m.id) }
                 }
                 section("Series", r.series, open, { open = it }, { it.id }) { s ->
-                    ResultRow(Modifier.tvFocus(mem, "s${s.id}").remoteLongPress({ toggleFav(ctx, pid, "series", s.id, s.name) }, fav = true), s.cover, Icons.Filled.Movie, true, s.name, s.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onSeries(s.id) }
+                    ResultRow(Modifier.tvFocus(mem, "s${s.id}").remoteLongPress({ toggleFav(ctx, pid, "series", s.id, s.name) }, onFav = { toggleFav(ctx, pid, "series", s.id, s.name) }), s.cover, Icons.Filled.Movie, true, s.name, s.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onSeries(s.id) }
                 }
                 if (!hasGuide) item {
-                    Text("The programme guide is still downloading, so TV listings aren't included yet.", color = Pal.Muted, fontSize = 13.sp,
+                    Text(noGuide, color = Pal.Muted, fontSize = 13.sp,
                         modifier = Modifier.padding(20.dp))
                 }
             }
         }
     }
 
+    record?.let { h -> RecordDialog(pid, h.channel.id, h.channel.name, h.channel.icon, EpgEntry(h.title, "", h.start, h.end)) { record = null } }
+
     detail?.let { h ->
-        val ch = h.channels[0]
+        val ch = h.channel
         AlertDialog(
             onDismissRequest = { detail = null },
             title = { Text(h.title) },
-            text = { Text("${whenLabel(h.start)} – ${fmtTime(h.end)}\n" + h.channels.take(6).joinToString(", ") { it.name }, color = Pal.Blue, fontSize = 14.sp) },
+            text = {
+                Column {
+                    Text("${whenLabel(h.start)} – ${fmtTime(h.end)}\n${ch.name}", color = Pal.Blue, fontSize = 14.sp)
+                    RecordButton { detail = null; record = h }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
                     val added = AlertAlarms.toggleEvent(ctx, pid, ch, EpgEntry(h.title, "", h.start, h.end))
@@ -178,7 +202,7 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
             },
             dismissButton = {
                 Row {
-                    TextButton(onClick = { detail = null; watch(h.channels, 0) }) { Text("Watch channel", color = Pal.Red) }
+                    TextButton(onClick = { detail = null; watch(listOf(ch), 0) }) { Text("Watch channel", color = Pal.Red) }
                     TextButton(onClick = { detail = null }) { Text("Close") }
                 }
             },
@@ -189,19 +213,19 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
 private fun whenLabel(start: Long) = "${fmtDate(start, "EEE")} ${fmtTime(start)}"
 
 private fun <T> LazyListScope.section(
-    name: String, list: List<T>, open: String, setOpen: (String) -> Unit, key: (T) -> String, row: @Composable (T) -> Unit,
+    name: String, list: List<T>, open: String, setOpen: (String) -> Unit, key: (T) -> String, short: Int = SHORT, row: @Composable (T) -> Unit,
 ) {
     if (list.isEmpty()) return
     val all = open == name
     item(key = "h_$name") {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(name, color = Pal.Red, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-            if (list.size > SHORT) TextButton(onClick = { setOpen(if (all) "" else name) }) {
+            if (list.size > short) TextButton(onClick = { setOpen(if (all) "" else name) }) {
                 Text(if (all) "Show fewer" else "Show all ${if (list.size >= LONG) "$LONG+" else list.size}", color = Pal.Blue)
             } else Spacer(Modifier.height(40.dp))
         }
     }
-    items(if (all) list else list.take(SHORT), key = { "$name|${key(it)}" }) { row(it) }
+    items(if (all) list else list.take(short), key = { "$name|${key(it)}" }) { row(it) }
 }
 
 @Composable

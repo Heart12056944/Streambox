@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -522,12 +524,13 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     var showGuide by remember { mutableStateOf(false) }
     var showCast by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf<PlayItem?>(null) }
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
 
     // Hide the controls 5 s after the last touch while playing.
     // On a TV they wait while a pop-up is open, as its key presses don't count here.
-    val popup = Tv.on && (c.showTracks || showGuide || showSleep)
+    val popup = Tv.on && (c.showTracks || showGuide || showSleep || recording != null)
     LaunchedEffect(c.overlay, c.poke, c.isPlaying, popup) {
         if (c.overlay && c.isPlaying && !popup && !c.casting) { delay(if (c.inControls) 8000 else 5000); c.hideControls() }
     }
@@ -708,6 +711,15 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                                 tint = if (timerOn) Pal.Yellow else Color.White, modifier = Modifier.size(32.dp))
                         }
                     }
+                    if (c.isLive && c.pid.isNotEmpty()) {
+                        val recs by Repo.prefs.recordings.collectAsState()
+                        val on = recs.firstOrNull { it.pid == c.pid && it.streamId == item.id && it.status == "recording" }
+                        IconButton(onClick = { if (on != null) { com.streambox.app.data.Recordings.stop(on.id); c.notice = "Recording saved in Downloads"; c.poke++ } else recording = item },
+                            modifier = Modifier.tvRing().size(60.dp)) {
+                            Icon(if (on != null) Icons.Filled.StopCircle else Icons.Filled.FiberManualRecord, if (on != null) "Stop recording" else "Record",
+                                tint = if (on != null) Pal.Red else Color.White, modifier = Modifier.size(32.dp))
+                        }
+                    }
                     if (favType != null && c.pid.isNotEmpty()) {
                         val fav = item.id in favs
                         IconButton(
@@ -799,6 +811,11 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     if (c.showTracks) TracksDialog(c) { c.showTracks = false }
     if (showCast) CastDialog { showCast = false }
     if (showSleep) SleepDialog(c, epg) { showSleep = false }
+    recording?.let { r ->
+        com.streambox.app.ui.RecordDialog(c.pid, r.id, r.name, r.icon, null,
+            // With a single connection, playing on would fight the recording for it
+            onStarted = { limit -> if (limit == 1 && !c.casting) onBack() }) { recording = null }
+    }
     if (showGuide) GuideDialog(item.name, epg) { showGuide = false }
 }
 

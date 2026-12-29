@@ -43,6 +43,10 @@ import com.streambox.app.data.PairServer
 import com.streambox.app.data.TvLink
 import com.streambox.app.data.Updates
 import com.streambox.app.player.localItem
+import com.streambox.app.player.recordingItem
+import com.streambox.app.data.Recording
+import com.streambox.app.data.Recordings
+import androidx.compose.material.icons.filled.Stop
 import kotlinx.coroutines.launch
 import com.streambox.app.data.Repo
 import com.streambox.app.data.fmtDate
@@ -153,10 +157,11 @@ fun DownloadsScreen(onBack: () -> Unit) {
     var wifiOnly by remember { mutableStateOf(Repo.prefs.downloadsWifiOnly) }
     var pauseWatching by remember { mutableStateOf(Repo.prefs.pauseDownloadsWhileWatching) }
     var options by remember { mutableStateOf(false) }
+    val recs = Repo.prefs.recordings.collectAsState().value.sortedWith(compareBy({ listOf("recording", "scheduled").indexOf(it.status).let { i -> if (i < 0) 9 else i } }, { if (it.status == "scheduled") it.start else -it.start }))
     val line = remember(list) { Downloads.pending(list).map { it.id } }
     val mem = rememberFocusMemory()
     Column(Modifier.fillMaxSize()) {
-        AppBar("Downloads", onBack) {
+        AppBar("Downloads & recordings", onBack) {
             IconButton(onClick = { options = !options }) { Icon(Icons.Filled.Tune, "Download options", tint = if (options) Pal.Red else Color.White) }
         }
         if (options) {
@@ -165,10 +170,11 @@ fun DownloadsScreen(onBack: () -> Unit) {
                 pauseWatching = it; Repo.prefs.pauseDownloadsWhileWatching = it
             }
         }
-        if (list.isEmpty()) {
+        if (list.isEmpty() && recs.isEmpty()) {
             MessageView(Icons.Filled.Download, "No downloads", if (Tv.on) "Open a movie or episode and choose Download to watch it offline." else "Open a movie or episode and tap Download to watch it offline.")
         } else {
             LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                itemsIndexed(recs, key = { _, r -> r.id }) { i, r -> RecordingRow(r, Modifier.tvFocus(mem, r.id, i == 0), progress.firstOrNull { it.same("", "local", r.id) && it.pos > 0 }) }
                 itemsIndexed(list, key = { _, d -> d.id }) { i, d ->
                     val done = d.status == "done"
                     CardWithButton(
@@ -176,7 +182,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                             if (done) ctx.play("", listOf(localItem(d)), 0)
                             else if (Tv.on && d.status == "failed") Downloads.retry(ctx, d.id)
                         },
-                        modifier = Modifier.tvFocus(mem, d.id, i == 0),
+                        modifier = Modifier.tvFocus(mem, d.id, i == 0 && recs.isEmpty()),
                         vertical = 6.dp,
                         button = {
                             IconButton(onClick = { Downloads.remove(ctx, d.id) }) {
@@ -227,6 +233,38 @@ fun DownloadsScreen(onBack: () -> Unit) {
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RecordingRow(r: Recording, modifier: Modifier, seen: com.streambox.app.data.ProgressItem?) {
+    val ctx = LocalContext.current
+    val busy = r.status == "recording"
+    CardWithButton(
+        onClick = { if (r.status == "done") ctx.play("", listOf(recordingItem(r)), 0) },
+        modifier = modifier, vertical = 6.dp,
+        button = {
+            IconButton(onClick = { if (busy) Recordings.stop(r.id) else Recordings.remove(ctx, r.id) }) {
+                if (busy) Icon(Icons.Filled.Stop, "Stop recording", tint = Color.White) else Icon(Icons.Filled.Delete, "Delete recording", tint = Pal.Red)
+            }
+        },
+    ) { button ->
+        Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            NetImage(r.icon, Modifier.size(width = 64.dp, height = 48.dp).clip(RoundedCornerShape(6.dp)))
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(r.title, color = Color.White, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("${r.channel} · ${fmtDate(r.start, "EEE MMM d")} ${fmtTime(r.start)}", color = Pal.Muted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                when (r.status) {
+                    "recording" -> Text("● Recording until ${fmtTime(r.end)} · ${mb(r.bytes)}", color = Pal.Red, fontSize = 13.sp)
+                    "scheduled" -> Text("Will record until ${fmtTime(r.end)}", color = Pal.Yellow, fontSize = 13.sp)
+                    "done" -> Text("Recorded · ${mb(r.bytes)}" + if (seen != null) " · ${timeLeft(seen)}" else "", color = Pal.Blue, fontSize = 13.sp)
+                }
+                r.error?.let { Text(it, color = if (r.status == "failed") Pal.Red else Pal.Yellow, fontSize = 12.sp) }
+            }
+            if (r.status == "done") Icon(Icons.Filled.PlayArrow, null, tint = Color.White)
+            button()
         }
     }
 }

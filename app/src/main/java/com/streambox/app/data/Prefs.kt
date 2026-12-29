@@ -48,6 +48,10 @@ data class Preset(val id: String, val name: String, val icon: String? = null)
 
 const val PRESET_SLOTS = 12
 
+/** A live category you made yourself, such as "Hockey" with TSN 1 in it. */
+@Serializable
+data class OwnCategory(val id: String = "own:" + UUID.randomUUID(), val name: String, val channels: List<String> = emptyList())
+
 @Serializable
 data class DownloadItem(
     val id: String,
@@ -134,6 +138,48 @@ class Prefs(context: Context) {
         sp.edit().putStringSet("fav_$k", next).apply()
         favState.update { it + (k to next) }
     }
+
+    // ---------- Your own live categories ----------
+
+    private val _own = MutableStateFlow<Map<String, List<OwnCategory>>>(emptyMap())
+    val ownCategories: StateFlow<Map<String, List<OwnCategory>>> = _own
+
+    fun ownCategories(pid: String): List<OwnCategory> = _own.value[pid] ?: runCatching {
+        json.decodeFromString<List<OwnCategory>>(sp.getString("own_$pid", "[]") ?: "[]")
+    }.getOrDefault(emptyList()).also { l -> _own.update { it + (pid to l) } }
+
+    private fun saveOwn(pid: String, list: List<OwnCategory>) {
+        sp.edit().putString("own_$pid", json.encodeToString(list)).apply()
+        _own.update { it + (pid to list) }
+    }
+
+    /** Returns the category, or the one already there with that name. */
+    fun addOwnCategory(pid: String, name: String): OwnCategory {
+        val all = ownCategories(pid)
+        return all.firstOrNull { it.name.equals(name.trim(), true) } ?: OwnCategory(name = name.trim()).also { saveOwn(pid, all + it) }
+    }
+    fun renameOwnCategory(pid: String, id: String, name: String) = saveOwn(pid, ownCategories(pid).map { if (it.id == id) it.copy(name = name.trim()) else it })
+    fun removeOwnCategory(pid: String, id: String) = saveOwn(pid, ownCategories(pid).filterNot { it.id == id })
+    fun toggleInOwn(pid: String, id: String, stream: String) = saveOwn(pid, ownCategories(pid).map {
+        if (it.id != id) it else it.copy(channels = if (stream in it.channels) it.channels - stream else it.channels + stream)
+    })
+
+    // ---------- Recordings ----------
+
+    private val _recordings = MutableStateFlow(
+        runCatching { json.decodeFromString<List<Recording>>(sp.getString("recordings", "[]") ?: "[]") }.getOrDefault(emptyList())
+    )
+    val recordings: StateFlow<List<Recording>> = _recordings
+
+    @Synchronized
+    private fun saveRecordings(list: List<Recording>) {
+        sp.edit().putString("recordings", json.encodeToString(list)).apply()
+        _recordings.value = list
+    }
+    fun recording(id: String) = _recordings.value.firstOrNull { it.id == id }
+    @Synchronized fun addRecording(r: Recording) = saveRecordings(_recordings.value + r)
+    @Synchronized fun updateRecording(id: String, f: (Recording) -> Recording) = saveRecordings(_recordings.value.map { if (it.id == id) f(it) else it })
+    @Synchronized fun removeRecording(id: String) = saveRecordings(_recordings.value.filterNot { it.id == id })
 
     // ---------- Recently watched ----------
 

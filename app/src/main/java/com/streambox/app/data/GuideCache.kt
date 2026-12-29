@@ -46,12 +46,14 @@ object GuideCache {
             count++
         }
 
-        fun commit() {
+        /** [partial] = the download was cut short: use it, but fetch a full one soon. */
+        fun commit(partial: Boolean = false) {
             out.close()
             if (count > 0) {
                 val f = file(ctx, pid)
                 f.delete()
                 tmp.renameTo(f)
+                if (partial) f.setLastModified(System.currentTimeMillis() - 10 * 3_600_000L)
                 _version.value = _version.value + 1
             } else {
                 tmp.delete()
@@ -69,11 +71,29 @@ object GuideCache {
     /** One programme found by [search]. */
     data class Hit(val channel: String, val title: String, val start: Long, val end: Long)
 
-    /** Programmes on now or later whose title contains every word, soonest first. */
-    suspend fun search(ctx: Context, pid: String, words: List<String>, limit: Int = 400): List<Hit> =
+    /** Every saved programme: channel, title, start, end. */
+    suspend fun forEach(ctx: Context, pid: String, f: (String, String, Long, Long) -> Unit) = withContext(Dispatchers.IO) {
+        val from = file(ctx, pid)
+        if (!from.exists()) return@withContext
+        runCatching {
+            BufferedReader(InputStreamReader(GZIPInputStream(from.inputStream()), Charsets.UTF_8), 64 * 1024).use { r ->
+                while (true) {
+                    val parts = (r.readLine() ?: break).split('\t', limit = 4)
+                    if (parts.size == 4) f(parts[0], parts[3], parts[1].toLongOrNull() ?: continue, parts[2].toLongOrNull() ?: continue)
+                }
+            }
+        }
+        ensureActive()
+    }
+
+    /** Programmes on now or later whose title has every word (see [titleHas]), soonest first. */
+    suspend fun search(ctx: Context, pid: String, typed: List<String>, limit: Int = 3000): List<Hit> =
         withContext(Dispatchers.IO) {
             val f = file(ctx, pid)
+            val words = titleWords(typed.joinToString(" "))
             if (!f.exists() || words.isEmpty()) return@withContext emptyList()
+            // A quick look at the raw line first, as splitting every title into words is slow.
+            val stems = words.map { it.removeSuffix("s").ifEmpty { it } }
             val now = nowSec()
             val hits = ArrayList<Hit>()
             runCatching {
@@ -81,8 +101,9 @@ object GuideCache {
                     while (true) {
                         ensureActive()
                         val line = r.readLine() ?: break
+                        if (!stems.all { line.contains(it, ignoreCase = true) } && line.all { it.code < 128 }) continue
                         val parts = line.split('\t', limit = 4)
-                        if (parts.size < 4 || !words.all { parts[3].contains(it, ignoreCase = true) }) continue
+                        if (parts.size < 4 || !titleHas(parts[3], words, typing = true)) continue
                         val start = parts[1].toLongOrNull() ?: continue
                         val end = parts[2].toLongOrNull() ?: continue
                         if (end > now) hits += Hit(parts[0], parts[3], start, end)

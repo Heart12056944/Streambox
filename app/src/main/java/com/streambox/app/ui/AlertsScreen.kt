@@ -60,6 +60,7 @@ fun AlertsScreen(pid: String, onBack: () -> Unit) {
     val matches by Repo.prefs.alertMatches.collectAsState()
     val events by Repo.prefs.eventAlerts.collectAsState()
     val status by Repo.prefs.scanStatus.collectAsState()
+    val guide by Alerts.progress.collectAsState()
     val scanState by remember { Alerts.scanState(ctx) }.collectAsState(initial = null)
     var adding by remember { mutableStateOf(false) }
     var wifiOnly by remember { mutableStateOf(Repo.prefs.alertsWifiOnly) }
@@ -87,7 +88,7 @@ fun AlertsScreen(pid: String, onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         AppBar("Watch alerts", onBack) {
-            IconButton(onClick = { Alerts.scanNow(ctx) }, enabled = topics.isNotEmpty() && scanState != "running") {
+            IconButton(onClick = { Alerts.scanNow(ctx, fresh = true) }, enabled = topics.isNotEmpty() && scanState != "running" && guide == null) {
                 Icon(Icons.Filled.Refresh, "Check the guide now", tint = Color.White)
             }
         }
@@ -170,6 +171,7 @@ fun AlertsScreen(pid: String, onBack: () -> Unit) {
             item { SectionHeader("Coming up") }
             item {
                 val line = when {
+                    guide != null -> guide!!
                     scanState == "running" -> "Checking the guide…"
                     scanState == "waiting" -> if (wifiOnly) "Waiting for Wi-Fi to check the guide…" else "Waiting for a connection to check the guide…"
                     status.at == 0L -> if (topics.isEmpty()) "Add a topic to start checking." else "Not checked yet."

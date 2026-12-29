@@ -61,7 +61,10 @@ import com.streambox.app.data.Repo
 import com.streambox.app.data.USER_AGENT
 import com.streambox.app.data.Watching
 import com.streambox.app.rememberFocusMemory
+import com.streambox.app.notFocusedFirst
+import com.streambox.app.remoteTextField
 import com.streambox.app.remoteLongPress
+import com.streambox.app.tvRing
 import com.streambox.app.tvFocus
 import com.streambox.app.ui.Pal
 import com.streambox.app.ui.StreamboxTheme
@@ -98,10 +101,10 @@ fun multiPlaces(n: Int, big: Int?, w: Float, h: Float): List<Place> {
             }
         }
     }
-    return when {
-        n == 2 -> List(2) { if (wide) Place(w / 2 * it, 0f, w / 2, h) else Place(0f, h / 2 * it, w, h / 2) }
-        n == 3 && !wide -> List(3) { Place(0f, h / 3 * it, w, h / 3) }
-        else -> List(n) { Place(if (n == 3 && it == 2) w / 4 else w / 2 * (it % 2), h / 2 * (it / 2), w / 2, h / 2) }
+    return when (n) {
+        2 -> List(2) { Place(0f, h / 2 * it, w, h / 2) }                       // one above the other
+        3 -> List(3) { if (it == 0) Place(0f, 0f, w, h / 2) else Place(w / 2 * (it - 1), h / 2, w / 2, h / 2) } // one over two
+        else -> List(n) { Place(w / 2 * (it % 2), h / 2 * (it / 2), w / 2, h / 2) } // quarters
     }
 }
 
@@ -126,7 +129,20 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
     private var running = false
 
     val setup get() = MultiSetup(screens.map { it.channel }, sound, big)
-    private fun save() = Repo.prefs.saveMulti(pid, setup)
+    private fun save() { if (screens.any { it.channel != null }) Repo.prefs.saveMulti(pid, setup) }
+
+    /** Shows exactly these channels, keeping any that are already playing. */
+    fun show(channels: List<Preset>) {
+        val keep = screens.filter { s -> channels.any { it.id == s.channel?.id } }
+        val heard = screens.getOrNull(sound)?.channel?.id
+        screens.filter { it !in keep }.forEach { close(it) }
+        screens = channels.map { ch -> keep.firstOrNull { it.channel?.id == ch.id } ?: Screen(nextKey++, ch) }
+        big = null
+        sound = channels.indexOfFirst { it.id == heard }.coerceAtLeast(0)
+        screens.filter { it !in keep }.forEach { open(it) }
+        applySound()
+        save()
+    }
 
     fun start() { running = true; screens.forEach { open(it) }; save() }
     fun stop() { running = false; screens.forEach { close(it) } }
@@ -145,7 +161,6 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
     fun retry(i: Int) { close(screens[i]); open(screens[i]) }
     fun hear(i: Int) { sound = i; applySound(); save() }
     fun makeBig(i: Int?) { big = i; save() }
-    fun add() { if (screens.size < MAX_SCREENS) { screens = screens + Screen(nextKey++, null); save() } }
 
     fun remove(i: Int) {
         close(screens[i])
@@ -206,13 +221,19 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
 @OptIn(UnstableApi::class)
 class MultiActivity : ComponentActivity() {
     private lateinit var c: MultiController
+    private val choosing = mutableStateOf(false)
+    private var ticked: List<Preset> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val pid = intent.getStringExtra("pid").orEmpty()
         if (Repo.client(pid) == null) { finish(); return }
         val asked = intent.getStringExtra("setup")?.takeIf { savedInstanceState == null }?.let { runCatching { Json.decodeFromString<MultiSetup>(it) }.getOrNull() }
-        c = MultiController(this, pid, asked ?: Repo.prefs.multi(pid) ?: MultiSetup())
+        // Opened from a menu, or from one channel: choose what to show first.
+        val choose = asked == null || asked.channels.any { it == null }
+        ticked = (asked ?: Repo.prefs.multi(pid))?.channels.orEmpty().filterNotNull()
+        choosing.value = choose && savedInstanceState == null
+        c = MultiController(this, pid, if (choosing.value) MultiSetup() else asked ?: Repo.prefs.multi(pid) ?: MultiSetup())
         applyOrientation()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -222,7 +243,11 @@ class MultiActivity : ComponentActivity() {
         }
         setContent {
             StreamboxTheme {
-                MultiScreen(c, onFull = { i ->
+                if (choosing.value) MultiPicker(c.pid, c.screens.mapNotNull { it.channel }.ifEmpty { ticked }, onCancel = {
+                    choosing.value = false
+                    if (c.screens.none { it.channel != null }) finish()
+                }) { choosing.value = false; c.show(it) }
+                MultiScreen(c, onChoose = { choosing.value = true }, onFull = { i ->
                     val client = Repo.client(c.pid)
                     val list = c.screens.mapNotNull { it.channel }
                     c.stop() // let go of these first, or the provider may refuse one more
@@ -269,7 +294,7 @@ class MultiActivity : ComponentActivity() {
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun MultiScreen(c: MultiController, onFull: (Int) -> Unit, onSend: () -> Unit) {
+private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) -> Unit, onSend: () -> Unit) {
     var menu by remember { mutableStateOf<Int?>(null) }
     var picking by remember { mutableStateOf<Int?>(null) }
     var poke by remember { mutableIntStateOf(0) }
@@ -290,19 +315,23 @@ private fun MultiScreen(c: MultiController, onFull: (Int) -> Unit, onSend: () ->
                 Tile(
                     s, heard = i == c.sound, names = names,
                     modifier = Modifier.offset(r.x.dp, r.y.dp).size(r.w.dp, r.h.dp)
-                        .tvFocus(mem, "${s.key}", first = i == c.sound).remoteLongPress({ if (s.channel != null) menu = i else picking = i }, menu = true),
+                        .tvFocus(mem, "${s.key}", first = i == c.sound).remoteLongPress({ if (s.channel != null) menu = i else onChoose() }, menu = true),
                     onFocus = { poke++ },
-                    onLong = { if (s.channel != null) menu = i else picking = i },
+                    onLong = { if (s.channel != null) menu = i else onChoose() },
                 ) {
                     poke++
                     when {
-                        s.channel == null -> picking = i
+                        s.channel == null -> onChoose()
                         s.error != null -> c.retry(i)
                         i != c.sound -> c.hear(i)
                         else -> menu = i
                     }
                 }
             }
+        }
+        // Phones: a plain button, shown with the names
+        if (names && !Tv.on && showing > 0) TextButton(onClick = onChoose, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(Color(0xCC1E1E1E))) {
+            Icon(Icons.Filled.Add, null, tint = Color.White); Spacer(Modifier.width(6.dp)); Text("Choose channels", color = Color.White)
         }
         val max = limit
         if (max != null && showing > max) {
@@ -328,10 +357,10 @@ private fun MultiScreen(c: MultiController, onFull: (Int) -> Unit, onSend: () ->
                 Column {
                     if (i != c.sound) MenuRow("Listen to this one") { pick { c.hear(i) } }
                     MenuRow("Watch full screen", Modifier.tvFocus(rows, "full", first = true)) { pick { onFull(i) } }
-                    MenuRow("Change channel") { pick { picking = i } }
+                    MenuRow("Choose channels") { pick(onChoose) }
+                    MenuRow("Swap just this channel") { pick { picking = i } }
                     if (c.big == i) MenuRow("Make all the same size") { pick { c.makeBig(null) } }
                     else MenuRow("Make this one bigger") { pick { c.makeBig(i) } }
-                    if (c.screens.size < MAX_SCREENS) MenuRow("Add another screen") { pick { c.add(); picking = c.screens.lastIndex } }
                     MenuRow("Remove this screen", color = Pal.Red) { pick { c.remove(i) } }
                     val tv = TvRemote.tv
                     if (tv != null) MenuRow("Show all of these on ${tv.name}", color = Pal.Blue) { pick(onSend) }
@@ -397,6 +426,70 @@ private fun Tile(s: Screen, heard: Boolean, names: Boolean, modifier: Modifier, 
         }
         if (focused && Tv.on) Box(Modifier.matchParentSize().border(3.dp, Pal.Yellow))
         else if (heard && names && s.channel != null) Box(Modifier.matchParentSize().border(1.dp, Pal.Blue))
+    }
+}
+
+/** Tick 2 to 4 channels in one list, then Watch. */
+@Composable
+private fun MultiPicker(pid: String, start: List<Preset>, onCancel: () -> Unit, onDone: (List<Preset>) -> Unit) {
+    var ticked by remember { mutableStateOf(start.take(MAX_SCREENS)) }
+    var query by remember { mutableStateOf("") }
+    val mem = rememberFocusMemory()
+    val all by produceState<List<com.streambox.app.data.LiveStream>?>(null, pid) {
+        val favs = Repo.prefs.favorites(pid, "live")
+        val mine = Repo.prefs.ownCategories(pid).flatMap { it.channels }.toSet()
+        val first = start.map { it.id }.toSet()
+        value = runCatching { Repo.client(pid)?.liveStreams() }.getOrNull().orEmpty()
+            .sortedBy { if (it.id in first) 0 else if (it.id in favs) 1 else if (it.id in mine) 2 else 3 }
+    }
+    val shown = remember(all, query) { all.orEmpty().filter { ch -> query.trim().split(' ').all { ch.name.contains(it, ignoreCase = true) } }.take(300) }
+    fun tick(p: Preset) { ticked = if (ticked.any { it.id == p.id }) ticked.filterNot { it.id == p.id } else if (ticked.size < MAX_SCREENS) ticked + p else ticked }
+
+    androidx.compose.ui.window.Dialog(onDismissRequest = onCancel, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(color = Color(0xFF161616), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.94f)) {
+            Row(Modifier.padding(16.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text("Tick 2 to 4 channels", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    androidx.compose.foundation.text.BasicTextField(
+                        query, { query = it }, singleLine = true, cursorBrush = androidx.compose.ui.graphics.SolidColor(Pal.Red),
+                        textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 16.sp),
+                        modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth().notFocusedFirst().remoteTextField().clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2A2A)).padding(10.dp),
+                        decorationBox = { inner -> Box { if (query.isEmpty()) Text("Search channels", color = Color(0xFF777777), fontSize = 16.sp); inner() } },
+                    )
+                    if (all == null) CircularProgressIndicator(color = Pal.Red, modifier = Modifier.padding(24.dp))
+                    androidx.compose.foundation.lazy.LazyColumn {
+                        items(shown.size, key = { shown[it].id }) { i ->
+                            val ch = shown[i]
+                            val n = ticked.indexOfFirst { it.id == ch.id }
+                            Row(Modifier.tvFocus(mem, ch.id, first = i == 0).fillMaxWidth().clickable { tick(Preset(ch.id, ch.name, ch.icon)) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Box(Modifier.size(26.dp).clip(RoundedCornerShape(50)).background(if (n >= 0) Pal.Red else Color(0xFF333333)), contentAlignment = Alignment.Center) {
+                                    if (n >= 0) Text("${n + 1}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Spacer(Modifier.width(12.dp))
+                                Text(ch.name, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.width(210.dp).fillMaxHeight()) {
+                    // How they'll be laid out
+                    BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Color.Black)) {
+                        multiPlaces(ticked.size.coerceAtLeast(2), null, maxWidth.value, maxHeight.value).forEachIndexed { i, r ->
+                            Box(Modifier.offset(r.x.dp, r.y.dp).size(r.w.dp, r.h.dp).padding(1.dp).background(if (i < ticked.size) Color(0xFF3A1518) else Color(0xFF222222)), contentAlignment = Alignment.Center) {
+                                Text(ticked.getOrNull(i)?.name ?: "${i + 1}", color = Color.White, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(3.dp))
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Button(enabled = ticked.size >= 2, onClick = { onDone(ticked) }, colors = ButtonDefaults.buttonColors(containerColor = Pal.Red), modifier = Modifier.fillMaxWidth().tvRing()) {
+                        Text(if (ticked.size >= 2) "Watch ${ticked.size}" else "Watch", fontSize = 16.sp)
+                    }
+                    TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) { Text("Cancel") }
+                    if (Tv.on) Text("OK ticks a channel. Press Right to get here.", color = Pal.Muted, fontSize = 12.sp)
+                }
+            }
+        }
     }
 }
 

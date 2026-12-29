@@ -36,6 +36,15 @@ class H(BaseHTTPRequestHandler):
             if p=='/reset': S.update(max=0,log=[]); return self.out(b'{}')
             m=re.match(r'/live/u/p/(\d+)\.m3u8',p)
             if m: return self.out(open(f'{M}/live.m3u8','rb').read(),'application/x-mpegURL')
+            m=re.match(r'/live/u/p/5\.ts$',p)
+            if m: # one endless stream, cut off the first time
+                d=b''.join(open(f'{M}/seg{i:03d}.ts','rb').read() for i in range(12)); cut='rec' not in S['dropped']; S['dropped'].append('rec')
+                self.send_response(200); self.send_header('Content-Type','video/mp2t'); self.send_header('Connection','close'); self.end_headers(); self.close_connection=True
+                step=len(d)//96
+                for i in range(96):
+                    if cut and i==12: return
+                    self.wfile.write(d[i*step:(i+1)*step]); time.sleep(0.5)
+                return
             m=re.match(r'/live/u/p/(seg\d+\.ts)',p)
             if m: return self.out(open(f'{M}/{m[1]}','rb').read(),'video/mp2t')
             m=re.match(r'/(movie|series)/u/p/(\d+)\.mp4',p)

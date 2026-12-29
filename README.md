@@ -53,6 +53,9 @@ over your Wi-Fi (TV port 47815, plain http), so only use this on a network you t
 
 | Multiscreen | — | 2 to 4 live channels at once, with sound from one. Each uses one of your provider's connections |
 
+| Recording | — | Record a live channel now, or schedule it from the guide or search. Uses one provider connection; kept with Downloads |
+| Your own categories | — | Long-press a channel (hold OK on a TV) to put it in a category such as Hockey |
+
 Live TV extras: swipe up/down on the video (or the ▲▼ buttons, or channel up/down keys) to change channel.
 
 ## Project layout

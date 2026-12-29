@@ -78,6 +78,7 @@ fun EpgGuide(
     focus: FocusMemory,
     onPlay: (Int) -> Unit,
     onToggleFav: (LiveStream) -> Unit,
+    onMenu: (LiveStream) -> Unit,
     onAlert: ((String) -> Unit)? = null,
 ) {
     val now by produceState(nowSec()) {
@@ -91,6 +92,7 @@ fun EpgGuide(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     var detail by remember { mutableStateOf<Pair<Int, EpgEntry>?>(null) }
+    var record by remember { mutableStateOf<Pair<LiveStream, EpgEntry>?>(null) }
     val ctx = LocalContext.current
     val askNotifications = rememberNotificationAsk()
 
@@ -164,12 +166,15 @@ fun EpgGuide(
                     totalWidth = totalWidth,
                     now = now,
                     onPlay = { onPlay(i) },
-                    onLong = { onToggleFav(ch) },
+                    onLong = { onMenu(ch) },
+                    onFav = { onToggleFav(ch) },
                     onDetail = { e -> detail = i to e },
                 )
             }
         }
     }
+
+    record?.let { (ch, e) -> RecordDialog(pid, ch.id, ch.name, ch.icon, e) { record = null } }
 
     detail?.let { (i, e) ->
         val ch = channels.getOrNull(i)
@@ -186,6 +191,7 @@ fun EpgGuide(
                         Spacer(Modifier.height(8.dp))
                         Text(e.description, fontSize = 14.sp)
                     }
+                    if (ch != null && e.end > nowSec()) RecordButton { detail = null; record = ch to e }
                 }
             },
             confirmButton = {
@@ -227,6 +233,7 @@ private fun GuideRow(
     now: Long,
     onPlay: () -> Unit,
     onLong: () -> Unit,
+    onFav: () -> Unit,
     onDetail: (EpgEntry) -> Unit,
 ) {
     val hasEpg = !ch.epgChannelId.isNullOrBlank()
@@ -247,7 +254,7 @@ private fun GuideRow(
         FocusCard(
             onClick = onPlay,
             onLongClick = onLong,
-            fav = true,
+            onFav = onFav,
             modifier = cell.width(CHANNEL_WIDTH).fillMaxHeight().padding(2.dp),
             shape = RoundedCornerShape(6.dp),
         ) {
@@ -342,7 +349,7 @@ private fun GuideRow(
                             Modifier
                                 // With a remote, going right from the channel starts at what's on now
                                 .then(if (Tv.on && e.end <= now) Modifier.focusProperties { canFocus = false } else Modifier)
-                                .remoteLongPress(if (e.start > now) ({ onToggleEvent(e) }) else onLong, fav = true)
+                                .remoteLongPress(if (e.start > now) ({ onToggleEvent(e) }) else onLong, onFav = if (e.start > now) ({ onToggleEvent(e) }) else onFav)
                                 .offset(x = xOf(s, winStart))
                                 .width(xOf(en, winStart) - xOf(s, winStart))
                                 .fillMaxHeight()

@@ -41,6 +41,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         com.streambox.app.player.CastManager.init(this)
+        com.streambox.app.data.Recordings.resume(this)
         setContent {
             StreamboxTheme {
                 AppNav(searchKey.intValue)

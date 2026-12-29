@@ -20,8 +20,11 @@ fun episodeQueue(client: XtreamClient, seriesId: String, info: SeriesInfo, serie
 
 fun localItem(d: DownloadItem) = PlayItem("local", d.id, d.name, d.icon, Uri.fromFile(File(d.path)).toString())
 
+fun recordingItem(r: com.streambox.app.data.Recording) = PlayItem("local", r.id, r.title, r.icon, Uri.fromFile(File(r.path)).toString(), subtitle = r.channel)
+
 /** What to play when something on Continue watching is tapped, or null if it's gone. */
 suspend fun resumeQueue(p: ProgressItem): Pair<List<PlayItem>, Int>? {
+    if (p.kind == "local") Repo.prefs.recording(p.id)?.takeIf { it.status == "done" }?.let { return listOf(recordingItem(it)) to 0 }
     if (p.kind == "local") return Repo.prefs.download(p.id)?.takeIf { it.status == "done" }?.let { listOf(localItem(it)) to 0 }
     val client = Repo.client(p.pid) ?: return null
     if (p.kind == "movie") {

@@ -128,17 +128,19 @@ fun Modifier.tvReadable(): Modifier {
     return this.indication(source, TvFocusRing).focusable(interactionSource = source)
 }
 
-/** Remote version of a long press: hold OK. Where it's a favourite ([fav]) ⏯ does it too, or ☰ with [menu]. */
+/** Remote version of a long press: hold OK. ⏯ does [onFav], and ☰ does the long press too with [menu]. */
 @Composable
-fun Modifier.remoteLongPress(onLong: (() -> Unit)?, fav: Boolean = false, menu: Boolean = false): Modifier {
+fun Modifier.remoteLongPress(onLong: (() -> Unit)?, onFav: (() -> Unit)? = null, menu: Boolean = false): Modifier {
     if (!Tv.on || onLong == null) return this
     val act by rememberUpdatedState(onLong)
+    val favourite by rememberUpdatedState(onFav)
     val fired = remember { BooleanArray(1) }
     return this.onPreviewKeyEvent { ev ->
         val e = ev.nativeKeyEvent
         val down = e.action == KeyEvent.ACTION_DOWN
         when {
-            fav && e.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || menu && e.keyCode == KeyEvent.KEYCODE_MENU -> { if (down && e.repeatCount == 0) act(); true }
+            favourite != null && e.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { if (down && e.repeatCount == 0) favourite?.invoke(); true }
+            menu && e.keyCode == KeyEvent.KEYCODE_MENU -> { if (down && e.repeatCount == 0) act(); true }
             !Tv.isOk(e.keyCode) -> false
             down && e.repeatCount == 0 -> { fired[0] = false; false }
             down -> { if (e.eventTime - e.downTime >= 500) fired[0] = true; true }
