@@ -239,7 +239,7 @@ class SmokeTest {
         d.pressBack(); gone("Choosing for place"); Thread.sleep(600)
         // Queue two more for the first place, from its menu
         desc(c.screens[0].channel!!.name)!!.longClick(); tap("Queue a program for this place"); see("Queue a program"); type("world juniors"); see("World Junior"); Thread.sleep(500); shot("64_queue_search"); d.findObjects(By.textContains("World Junior"))[0].click(); until("queued", 5000) { c.screens[0].queue.size == 1 }
-        see("Queue for place 1"); tap("Add a program"); see("Queue a program"); type("canucks"); see("Vancouver Canucks"); Thread.sleep(500); d.findObjects(By.textContains("Vancouver Canucks"))[0].click(); until("two queued", 5000) { c.screens[0].queue.size == 2 }; see("Queue for place 1"); shot("65_queue")
+        see("Queue for place 1"); tap("Add a program"); see("Queue a program"); type("canucks"); see("Vancouver Canucks"); Thread.sleep(500); d.findObjects(By.textContains("Vancouver Canucks"))[2].click(); until("two queued", 5000) { c.screens[0].queue.size == 2 }; see("Queue for place 1"); shot("65_queue")
         assertTrue(c.screens[0].queue.all { it.start > nowSec() }); assertEquals(2, Repo.prefs.multi("t1")!!.queue(0).size); d.findObjects(By.textContains("✕"))[0].click(); until("one taken off", 4000) { c.screens[0].queue.size == 1 }; tapExact("Close"); Thread.sleep(600)
         assertNotNull(MultiActivity.active); d.pressBack(); until("stopped", 6000) { MultiActivity.active == null }
         tap("Sports"); see("Jump to now"); see("The Office"); Thread.sleep(500); d.findObjects(By.textContains("The Office")).first { it.visibleBounds.height() > 5 }.longClick(); tap("Add to multiscreen"); see("Where should it go?"); d.pressBack(); Repo.prefs.liveLayout = "list"
