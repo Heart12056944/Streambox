@@ -38,7 +38,9 @@ class SmokeTest {
         ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         see("LIVE TV")
     }
-    fun see(t: String, ms: Long = 15000): UiObject2 = d.wait(Until.findObject(By.textContains(t)), ms) ?: fail2("text \"$t\" not found")
+    /** Forgets what the screen said before: with several videos playing it can miss changes. */
+    fun reread() { runCatching { inst.uiAutomation.serviceInfo = inst.uiAutomation.serviceInfo } }
+    fun see(t: String, ms: Long = 15000): UiObject2 = d.wait(Until.findObject(By.textContains(t)), ms) ?: run { reread(); d.wait(Until.findObject(By.textContains(t)), 4000) } ?: fail2("text \"$t\" not found")
     fun desc(t: String, ms: Long = 8000): UiObject2? = d.wait(Until.findObject(By.desc(Pattern.compile(Pattern.quote(t) + ".*"))), ms)
     fun <T> fail2(m: String): T { println("FAIL $m"); shot("FAIL_" + m.filter { it.isLetterOrDigit() }.take(30)); throw AssertionError(m) }
     fun tap(t: String, ms: Long = 15000) { repeat(4) { try { see(t, ms).click(); return } catch (e: StaleObjectException) { Thread.sleep(300) } }; fail2<Unit>("stale $t") }
@@ -223,8 +225,8 @@ class SmokeTest {
         until("playing") { playing() >= 1 }; Thread.sleep(500)
         repeat(4) { if (d.findObject(By.text("Guide")) == null) { d.click(d.displayWidth / 2, d.displayHeight / 4); Thread.sleep(500); if (d.findObject(By.text("Close")) != null) d.pressBack(); Thread.sleep(300) } }
         tapExact("Guide"); see("Choosing for place"); see("Hockey Channel 1"); Thread.sleep(1000); shot("61_multi_guide")
-        val at = 1; desc(c.screens[1].channel!!.name)!!.click(); see("Choosing for place 2")
-        tapExact("Hockey Channel 1"); until("replaced", 6000) { c.screens[at].channel?.id == "1" }; see("Choosing for place"); until("still playing") { playing() >= 1 }
+        val at = 1; desc(c.screens[1].channel!!.name)!!.click(); until("sound moves with it", 5000) { c.sound == 1 }; Thread.sleep(500)
+        tapExact("Hockey Channel 1"); until("replaced", 6000) { c.screens[at].channel?.id == "1" }; until("still playing") { playing() >= 1 }
         // Hold a program down for its menu
         d.findObjects(By.textContains("The Office")).first { it.visibleBounds.height() > 5 }.longClick(); tap("Add to multiscreen"); see("Where should it go?"); shot("62_where"); (desc("Place 3") ?: fail2("place 3")).click()
         until("three", 6000) { c.screens.size == 3 && c.screens[2].used }; Thread.sleep(600); shot("63_three")

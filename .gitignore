@@ -9,3 +9,4 @@ smoke/media/
 desktop/version.py
 dist/
 build/
+__pycache__/

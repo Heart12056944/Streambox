@@ -38,7 +38,9 @@ class TvTest {
     fun stream(id: String, name: String) = LiveStream(id, 1, name, null, null, null, false, 0, 0)
     fun shot(n: String) { val f = File(ctx.filesDir, "shots"); f.mkdirs(); Thread.sleep(700); d.takeScreenshot(File(f, "$n.png")) }
     fun <T> fail2(m: String): T { println("FAIL $m"); shot("FAIL_" + m.filter { it.isLetterOrDigit() }.take(30)); throw AssertionError(m) }
-    fun see(t: String, ms: Long = 15000): UiObject2 = d.wait(Until.findObject(By.textContains(t)), ms) ?: fail2("text \"$t\" not found")
+    /** Forgets what the screen said before: with several videos playing it can miss changes. */
+    fun reread() { runCatching { inst.uiAutomation.serviceInfo = inst.uiAutomation.serviceInfo } }
+    fun see(t: String, ms: Long = 15000): UiObject2 = d.wait(Until.findObject(By.textContains(t)), ms) ?: run { reread(); d.wait(Until.findObject(By.textContains(t)), 4000) } ?: fail2("text \"$t\" not found")
     fun gone(t: String, ms: Long = 8000) = until("\"$t\" gone", ms) { d.findObject(By.textContains(t)) == null }
     fun until(what: String, ms: Long = 30000, f: () -> Boolean) {
         val end = System.currentTimeMillis() + ms
@@ -298,7 +300,7 @@ class TvTest {
         // The guide, with the pictures still playing
         go("Hockey Channel 2"); key(FF); see("Choosing for place 2"); until("remote is in the guide", 8000) { (focus()?.top ?: 0) > d.displayHeight * 0.4 }; Thread.sleep(1500); shot("t74_multi_guide")
         until("still playing", 8000) { c.screens.all { it.player?.isPlayingNow() == true } }
-        ok("Hockey Channel 6"); until("replaced", 6000) { c.screens.map { it.channel?.id } == listOf("1", "6", "3") }; see("Choosing for place 2"); until("plays", 15000) { c.screens.all { it.player?.isPlayingNow() == true } }; shot("t75_replaced")
+        key(DOWN, 5, 600); key(OK); until("replaced", 6000) { c.screens.map { it.channel?.id } == listOf("1", "6", "3") }; see("Choosing for place 2"); until("plays", 15000) { c.screens.all { it.player?.isPlayingNow() == true } }; shot("t75_replaced")
         key(UP, 1, 700); key(RW, 1, 800); until("four", 6000) { c.screens.map { it.channel?.id } == listOf("1", "6", "3", "5") }
         key(RW, 1, 800); assertEquals(4, c.screens.size); Thread.sleep(1500); shot("t76_four")
         key(UP, 1, 700); key(RW, 1, 800); until("oldest replaced", 6000) { c.screens.map { it.channel?.id } == listOf("4", "6", "3", "5") }
