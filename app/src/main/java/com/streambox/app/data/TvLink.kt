@@ -75,7 +75,7 @@ object TvLink {
     const val SERVICE = "_streambox._tcp."
     private val json = Json { ignoreUnknownKeys = true }
 
-    class Asking(val phone: String, val code: String, val until: Long) { var wrong = 0 }
+    class Asking(val phone: String, val phoneId: String, val code: String, val until: Long) { var wrong = 0 }
 
     /** Set while a phone is waiting for you to type in the code from the TV. */
     val asking = MutableStateFlow<Asking?>(null)
@@ -128,9 +128,9 @@ object TvLink {
     val port: Int get() = http?.port ?: PORT
 
     /** Lets a phone in without the code, because it has just set this TV up. */
-    fun inviteJson(phone: String, host: String): String {
+    fun inviteJson(phone: String, phoneId: String, host: String): String {
         val token = randomText(24)
-        Repo.prefs.addPhone(token, phone.take(40))
+        Repo.prefs.addPhone(token, phone.take(40), phoneId.take(60))
         return json.encodeToString(LinkedTv(Repo.prefs.tvId, deviceName(Repo.app), token, host, port))
     }
 
@@ -155,18 +155,20 @@ object TvLink {
         val now = System.currentTimeMillis()
         val open = asking.value?.takeIf { it.until > now }
         val phone = ask.headers["x-phone"]?.take(40) ?: "A phone"
+        val phoneId = ask.headers["x-phone-id"].orEmpty()
         val code = ask.query["code"]
         if (code == null) {
-            asking.value = open?.takeIf { it.phone == phone } ?: Asking(phone, randomText(4, "0123456789"), now + 180_000)
+            asking.value = open?.takeIf { it.phone == phone && it.phoneId == phoneId } ?: Asking(phone, phoneId, randomText(4, "0123456789"), now + 180_000)
             return HttpReply(200, "OK")
         }
         if (open == null) return HttpReply(410, "That code has expired. Try again for a new one.")
+        if (open.phoneId != phoneId) return HttpReply(410, "Another phone is pairing now. Try again for a new code.")
         if (code != open.code) {
             if (++open.wrong >= 5) asking.value = null // no guessing your way in
             return HttpReply(403, if (open.wrong >= 5) "Too many wrong codes. Try again for a new one." else "That isn't the code on the TV.")
         }
         asking.value = null
-        return HttpReply(200, inviteJson(phone, ""))
+        return HttpReply(200, inviteJson(phone, phoneId, ""))
     }
 
     /** The profile here with the same login, so favourites and Continue watching work on the TV too. */

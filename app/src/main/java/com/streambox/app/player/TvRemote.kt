@@ -259,7 +259,7 @@ object TvRemote {
 
     private suspend fun call(host: String, port: Int, token: String?, path: String, body: String? = null): String = withContext(Dispatchers.IO) {
         val url = try { okhttp3.HttpUrl.Builder().scheme("http").host(host).port(port).build().resolve(path)!! } catch (e: RuntimeException) { throw IOException("That isn't an address") }
-        val rq = Request.Builder().url(url).header("X-Streambox", "1").header("X-Phone", deviceName(Repo.app).filter { it in ' '..'~' }.ifBlank { "Phone" })
+        val rq = Request.Builder().url(url).header("X-Streambox", "1").header("X-Phone-Id", Repo.prefs.tvId).header("X-Phone", deviceName(Repo.app).filter { it in ' '..'~' }.ifBlank { "Phone" })
         if (token != null) rq.header("X-Token", token)
         if (body != null) rq.post(body.toRequestBody("application/json".toMediaType()))
         http.newCall(rq.build()).execute().use { r ->

@@ -378,15 +378,17 @@ class Prefs(context: Context) {
 
     // ---------- Phone and TV on the same Wi-Fi ----------
 
-    /** On a TV: identifies it to phones, even if its address changes. */
+    /** Identifies this TV or phone to the other, even if its address or name changes. */
     val tvId: String get() = sp.getString("tv_id", null) ?: UUID.randomUUID().toString().also { sp.edit().putString("tv_id", it).apply() }
 
     /** On a TV: phones allowed to play things here, as token to name. */
     val linkedPhones: Map<String, String> get() = readMap("linked_phones")
-    fun addPhone(token: String, name: String) {
-        // One entry per phone: pairing again replaces the old one.
-        val m = linkedPhones.filterValues { it != name } + (token to name)
-        sp.edit().putString("linked_phones", json.encodeToString(m)).apply()
+    fun addPhone(token: String, name: String, phoneId: String) {
+        // One entry per phone: pairing again replaces the old one. Not by name, as two phones can share one.
+        val ids = readMap("linked_phone_ids")
+        val m = linkedPhones.filterKeys { phoneId.isEmpty() || ids[it] != phoneId } + (token to name)
+        sp.edit().putString("linked_phones", json.encodeToString(m))
+            .putString("linked_phone_ids", json.encodeToString(ids.filterKeys { it in m } + (token to phoneId))).apply()
     }
     fun forgetPhones() = sp.edit().remove("linked_phones").apply()
     private fun readMap(key: String): Map<String, String> =

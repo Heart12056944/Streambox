@@ -236,6 +236,9 @@ class TvTest {
         val wrong = if (code == "0000") "1111" else "0000"
         try { net { TvRemote.finishPairing(wrong) }; fail("wrong code accepted") } catch (e: TvRefused) { assertEquals(403, e.code) }
         assertNull(TvRemote.tv); net { TvRemote.finishPairing(code) }; assertNotNull(TvRemote.tv); gone("wants to play things here")
+        // A second phone with the very same name mustn't push the first one out
+        val name = Repo.prefs.linkedPhones.values.first(); Repo.prefs.addPhone("second", name, "other-phone"); assertEquals(2, Repo.prefs.linkedPhones.size); Repo.prefs.addPhone("second-again", name, "other-phone"); assertEquals(2, Repo.prefs.linkedPhones.size)
+        fun two(path: String, body: String? = null) = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url("http://127.0.0.1:${TvLink.port}$path").header("X-Streambox", "1").header("X-Token", "second-again").apply { if (body != null) post(okhttp3.RequestBody.create(null, body)) }.build()).execute().use { it.code to it.body!!.string() }
         main { TvRemote.play("t1", (1..8).map { live(it) }, 3, 0) }
         until("TV plays what the phone chose") { Watching.playing && PlayerController.active?.current?.id == "4" }; assertEquals("same profile found", "t1", PlayerController.active!!.pid)
         until("phone hears it's playing", 6000) { TvRemote.status.playing && TvRemote.status.item?.id == "4" }; shot("t41_from_phone")
@@ -244,6 +247,9 @@ class TvTest {
         Thread.sleep(1500); assertFalse(TvRemote.status.playing)
         main { TvRemote.play("t1", listOf(PlayItem("movie", "102", "Wizard School 1", null, "http://10.0.2.2:8765/movie/u/p/102.mp4", favType = "movie")), 0, 40_000) }
         until("movie starts where the phone was") { TvRemote.status.playing && TvRemote.status.pos in 40_000..60_000 }
+        // Two phones at once: the newest choice plays, and the other phone sees it
+        assertEquals(200, two("/play", kotlinx.serialization.json.Json.encodeToString(PlayAsk.serializer(), PlayAsk(77, "t1", p.serverUrl, "u", listOf(live(7)), 0))).first); until("the second phone's choice plays") { PlayerController.active?.current?.id == "7" }; until("the first phone follows", 10000) { TvRemote.status.item?.id == "7" }
+        main { TvRemote.play("t1", listOf(PlayItem("movie", "102", "Wizard School 1", null, "http://10.0.2.2:8765/movie/u/p/102.mp4", favType = "movie")), 0, 40_000) }; until("the first takes it back") { TvRemote.status.playing && TvRemote.status.item?.id == "102" }; assertTrue(two("/status").second.contains("Wizard School 1"))
         main { TvRemote.seek(80_000) }; until("seek", 8000) { TvRemote.status.pos in 80_000..95_000 && TvRemote.status.playing }
         main { TvRemote.volume(true) }
         net { TvRemote.multi("t1", MultiSetup(listOf(Preset("1", "Hockey Channel 1"), Preset("2", "Hockey Channel 2")), sound = 1)) }

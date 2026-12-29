@@ -69,7 +69,7 @@ class PairServer(ctx: Context, private val onEvent: (Event) -> Unit) {
                 done = true
                 onEvent(Event.Received(b))
                 // The phone can play things here from now on, without pairing again.
-                HttpReply(200, TvLink.inviteJson(ask.headers["x-phone"] ?: "Phone", ip.orEmpty()))
+                HttpReply(200, TvLink.inviteJson(ask.headers["x-phone"] ?: "Phone", ask.headers["x-phone-id"].orEmpty(), ip.orEmpty()))
             } else {
                 val f = MiniHttp.form(ask.body)
                 val p = Profile(
@@ -125,7 +125,7 @@ label{display:block;color:#b4b4b4;font-size:14px;margin:14px 0}input{box-sizing:
 class SendTarget(val host: String, val port: Int, val code: String) {
     suspend fun send() = withContext(Dispatchers.IO) {
         val body = Json.encodeToString(Repo.prefs.exportBackup(Backup.APP)).toRequestBody("application/json".toMediaType())
-        val req = Request.Builder().url("http://$host:$port/backup?k=$code").header("X-Phone", deviceName(Repo.app)).post(body).build()
+        val req = Request.Builder().url("http://$host:$port/backup?k=$code").header("X-Phone", deviceName(Repo.app)).header("X-Phone-Id", Repo.prefs.tvId).post(body).build()
         Repo.http.newCall(req).execute().use { r ->
             if (!r.isSuccessful) throw IOException(if (r.code == 400) r.body?.string() else "Your TV has closed the setup screen. Open it again and rescan.")
             runCatching { Json.decodeFromString<LinkedTv>(r.body!!.string()) }.onSuccess { Repo.prefs.saveTv(it) }
