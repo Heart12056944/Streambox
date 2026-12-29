@@ -336,7 +336,7 @@ private fun AddTopicDialog(onDismiss: () -> Unit, onAdd: (Topic) -> Unit) {
                     TopicPresets.teamLeagues.forEach { lg ->
                         item(key = "league_${lg.name}") {
                             Row(
-                                Modifier.fillMaxWidth().clickable { openLeague = if (openLeague == lg.name) null else lg.name }.padding(vertical = 10.dp),
+                                Modifier.fillMaxWidth().clickable { openLeague = if (openLeague == lg.name) null else lg.name }.padding(horizontal = if (Tv.on) 10.dp else 0.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text("${lg.name} teams", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
@@ -359,7 +359,7 @@ private fun AddTopicDialog(onDismiss: () -> Unit, onAdd: (Topic) -> Unit) {
 @Composable
 private fun PresetRow(label: String, added: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        modifier.fillMaxWidth().clickable(enabled = !added, onClick = onClick).padding(vertical = 10.dp),
+        modifier.fillMaxWidth().clickable(enabled = !added, onClick = onClick).padding(horizontal = if (Tv.on) 10.dp else 0.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = if (added) Pal.Muted else Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))

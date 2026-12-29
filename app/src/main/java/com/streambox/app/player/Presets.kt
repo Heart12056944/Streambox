@@ -188,7 +188,7 @@ fun ChannelPicker(pid: String, onDismiss: () -> Unit, onPick: (LiveStream) -> Un
                     LazyColumn(Modifier.weight(1f, fill = false)) {
                         listItemsIndexed(shown, key = { _, ch -> ch.id }) { i, ch ->
                             Row(
-                                Modifier.tvFocus(mem, ch.id, first = i == 0).fillMaxWidth().clickable { onPick(ch) }.padding(vertical = 8.dp),
+                                Modifier.tvFocus(mem, ch.id, first = i == 0).fillMaxWidth().clickable { onPick(ch) }.padding(horizontal = if (Tv.on) 8.dp else 0.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 NetImage(ch.icon, Modifier.size(width = 52.dp, height = 36.dp).clip(RoundedCornerShape(4.dp)))

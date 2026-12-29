@@ -40,8 +40,8 @@ import com.streambox.app.player.resumeQueue
 import kotlinx.coroutines.launch
 
 @Composable
-fun SearchPill(onClick: () -> Unit) {
-    FocusCard(onClick, Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(50), color = Color(0xFF1E1E1E)) {
+fun SearchPill(modifier: Modifier, onClick: () -> Unit) {
+    FocusCard(onClick, modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(50), color = Color(0xFF1E1E1E)) {
         Row(Modifier.fillMaxSize().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Search, null, tint = Pal.Muted)
             Spacer(Modifier.width(12.dp))

@@ -3,6 +3,7 @@ package com.streambox.app.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -101,11 +102,6 @@ fun HomeScreen(
                 val topicHits = Repo.prefs.alertMatches.collectAsState().value
                 val savedHits = Repo.prefs.eventAlerts.collectAsState().value
                 val alertCount = (topicHits + savedHits).count { it.pid == pid && it.end > com.streambox.app.data.nowSec() }
-                if (CastManager.available) IconButton(onClick = { showCast = true }) {
-                    val on = CastManager.connectedName
-                    Icon(if (on != null) Icons.Filled.CastConnected else Icons.Filled.Cast, if (on != null) "Playing on $on" else "Play on a TV",
-                        tint = if (on != null) Pal.Blue else Color.White)
-                }
                 IconButton(onClick = onAlerts) {
                     BadgedBox(badge = { if (alertCount > 0) Badge(containerColor = Pal.Red) { Text("$alertCount") } }) {
                         Icon(Icons.Filled.Notifications, "Watch alerts", tint = Color.White)
@@ -147,7 +143,14 @@ fun HomeScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             UpdateNotice()
-            SearchPill(onSearch)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                SearchPill(Modifier.weight(1f), onSearch)
+                if (CastManager.available) FocusCard({ showCast = true }, Modifier.size(48.dp), shape = CircleShape, color = Color(0xFF1E1E1E)) {
+                    val on = CastManager.connectedName
+                    Icon(if (on != null) Icons.Filled.CastConnected else Icons.Filled.Cast, if (on != null) "Playing on $on" else "Play on a TV",
+                        tint = if (on != null) Pal.Blue else Color.White, modifier = Modifier.align(Alignment.Center))
+                }
+            }
             if (watching.isNotEmpty()) ContinueWatchingRow(watching)
             if (wide) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) { tiles(Modifier.weight(1f)) } else tiles(Modifier.fillMaxWidth())
 

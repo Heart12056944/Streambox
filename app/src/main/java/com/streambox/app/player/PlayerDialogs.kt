@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.streambox.app.Tv as ThisTv
 import com.streambox.app.data.EpgEntry
 import com.streambox.app.data.fmtTime
 import com.streambox.app.data.nowSec
@@ -171,5 +172,5 @@ fun SleepDialog(c: PlayerController, epg: List<EpgEntry>, onDismiss: () -> Unit)
 
 @Composable
 private fun Choice(label: String, onClick: () -> Unit) {
-    Text(label, color = Color.White, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 11.dp))
+    Text(label, color = Color.White, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = if (ThisTv.on) 10.dp else 0.dp, vertical = 11.dp))
 }

@@ -67,6 +67,7 @@ class TvTest {
         until("$t on screen", 3000) { find(t) != null }
         var last: Rect? = null; var stuck = 0
         repeat(max) {
+            var was = focus(); for (n in 0..12) { Thread.sleep(120); val now = focus(); if (now == was) break; was = now } // let scrolling settle
             if (on(t)) return
             val f = focus(); val r = find(t)
             if (f == null || r == null) { key(DOWN); return@repeat }
@@ -217,6 +218,8 @@ class TvTest {
         val rq = okhttp3.Request.Builder().url("http://127.0.0.1:${TvLink.port}/status").header("X-Streambox", "1").header("X-Token", "nope").build()
         assertEquals("needs pairing", 401, okhttp3.OkHttpClient().newCall(rq).execute().use { it.code })
         fun <R> net(f: suspend () -> R): R = runBlocking { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { f() } }
+        main { TvRemote.startLooking(ctx) }; val t0 = System.currentTimeMillis(); while (TvRemote.found.isEmpty() && System.currentTimeMillis() - t0 < 12000) Thread.sleep(200)
+        println("DISCOVERY found=${TvRemote.found}"); main { TvRemote.stopLooking(ctx) }
         val t = net { TvRemote.findAt("127.0.0.1:${TvLink.port}") }; net { TvRemote.connect(t) }
         see("wants to play things here"); shot("t40_pair_code"); val code = d.findObject(By.text(Pattern.compile("[0-9]{4}"))).text
         val wrong = if (code == "0000") "1111" else "0000"
@@ -255,7 +258,7 @@ class TvTest {
         hold(OK); ok("Make this one bigger"); until("bigger", 3000) { c.big != null }; Thread.sleep(1000); shot("t56_multi_big")
         hold(OK); ok("Remove this screen"); until("removed", 3000) { c.screens.size == 3 }
         key(OK, 1); if (d.wait(Until.findObject(By.text("Watch full screen")), 1500) == null) key(OK); ok("Watch full screen")
-        until("full screen") { PlayerController.active != null && Watching.playing }; key(BACK); until("back in multiscreen") { MultiActivity.active?.screens?.any { it.player?.isPlayingNow() == true } == true }; Thread.sleep(1500)
+        until("full screen") { PlayerController.active != null && Watching.playing }; Thread.sleep(2000); key(BACK); until("back in multiscreen") { MultiActivity.active?.screens?.any { it.player?.isPlayingNow() == true } == true }; Thread.sleep(1500)
         key(BACK); until("left", 6000) { MultiActivity.active == null && !Watching.playing }; assertEquals(3, Repo.prefs.multi("t1")!!.channels.size)
         open("Sports"); ok("Hockey Channel 2"); until("playing") { Watching.playing }; key(OK); ok("Multiscreen"); until("from the player") { MultiActivity.active?.screens?.first()?.channel?.id == "2" }; key(BACK)
     }
