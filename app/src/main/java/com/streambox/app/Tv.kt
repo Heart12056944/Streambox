@@ -20,6 +20,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
@@ -144,6 +145,18 @@ fun Modifier.remoteLongPress(onLong: (() -> Unit)?): Modifier {
             else -> fired[0].also { if (it) { fired[0] = false; act() } }
         }
     }
+}
+
+/**
+ * For a text box above a list in a pop-up: on a TV the list should have the remote first. Otherwise the
+ * box takes it and the keyboard opens over the list.
+ */
+@Composable
+fun Modifier.notFocusedFirst(): Modifier {
+    if (!Tv.on) return this
+    var ready by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(600); ready = true }
+    return if (ready) this else this.focusProperties { canFocus = false }
 }
 
 /** Lets the remote's up and down leave a text box, and OK bring its keyboard back. */

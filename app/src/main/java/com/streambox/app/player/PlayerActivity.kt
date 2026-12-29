@@ -202,7 +202,7 @@ class PlayerActivity : ComponentActivity() {
         if (isFinishing && ::controller.isInitialized) {
             controller.visible = false
             controller.saveProgress()
-            player.pause()
+            player.stop() // closes the connection too, so whatever opens next can use it
         }
     }
 

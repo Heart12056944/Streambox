@@ -14,7 +14,26 @@ No channels or logins are bundled. You add your provider's details on first laun
    Or build an APK: *Build → Build App Bundle(s)/APK(s) → Build APK(s)*, or from a terminal:
    `./gradlew assembleDebug` → `app/build/outputs/apk/debug/app-debug.apk`
 
-minSdk 26 (Android 8.0), targetSdk 35.
+minSdk 25 (Android 7.1 / Fire OS 6), targetSdk 35.
+
+## Fire TV
+
+The same APK runs on Fire TV sticks and boxes with **Fire OS 6 or newer** (not Vega OS models).
+On a TV it switches to a layout for the remote; nothing changes on phones.
+
+1. On the Fire TV: *Settings → My Fire TV → About*, press the device name 7 times.
+2. Install **Downloader** from the Appstore, then turn it on in *My Fire TV → Developer options → Install unknown apps*.
+3. In Downloader, enter the APK address below.
+4. Open Streambox, pick **Set up from your phone**, and scan the code.
+
+Remote, while something plays: OK shows the controls, up/down changes channel, left/right skips in a movie,
+☰ opens presets, Back leaves. In lists, hold OK (or press ☰) for what a long press does on a phone.
+
+## Playing on the TV from a phone
+
+Open Streambox on the TV, press the cast button in Streambox on the phone and pick the TV. The first time, type
+the code the TV shows. After that, whatever you choose on the phone plays on the TV. The two talk directly
+over your Wi-Fi (TV port 47815, plain http), so only use this on a network you trust.
 
 ## What's in it
 
@@ -29,8 +48,10 @@ minSdk 26 (Android 8.0), targetSdk 35.
 | Picture-in-picture | ✔ | PiP button, plus auto PiP when you press Home while playing |
 | Movies / Series | — | Poster grids, movie page, series page with season chips and episodes (auto-plays next episode) |
 | Replay | — | Catch-up for channels where your provider has archive enabled |
-| Downloads | — | Movies/episodes via Android DownloadManager into the app's own folder |
+| Downloads | — | Movies/episodes, one at a time in the background, into the app's own folder |
 | Settings | — | Live format HLS (.m3u8) or MPEG-TS (.ts), 24-hour clock, refresh lists |
+
+| Multiscreen | — | 2 to 4 live channels at once, with sound from one. Each uses one of your provider's connections |
 
 Live TV extras: swipe up/down on the video (or the ▲▼ buttons, or channel up/down keys) to change channel.
 
@@ -42,7 +63,10 @@ app/src/main/java/com/streambox/app/
   data/Xtream.kt         Xtream Codes API client (player_api.php), EPG, stream URLs
   data/Prefs.kt          profiles, favourites, recents, settings (SharedPreferences)
   data/Repo.kt           shared OkHttp + per-profile client cache
-  data/Downloads.kt      DownloadManager wrapper
+  data/Downloads.kt      download queue (WorkManager)
+  data/TvLink.kt         the TV's side of playing from a phone
+  data/Pairing.kt        setting up a TV by QR code
+  Tv.kt                  remote-control helpers, used only on a TV
   ui/                    Compose screens + shared components/theme
   player/                PlayerActivity (ExoPlayer, PiP) and the overlay UI
 ```

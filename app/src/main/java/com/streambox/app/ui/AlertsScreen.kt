@@ -35,6 +35,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.work.ExistingPeriodicWorkPolicy
 import com.streambox.app.Tv
+import com.streambox.app.notFocusedFirst
 import com.streambox.app.rememberFocusMemory
 import com.streambox.app.remoteTextField
 import com.streambox.app.tvFocus
@@ -292,6 +293,7 @@ private fun MatchRow(m: AlertMatch, pid: String) {
 private fun AddTopicDialog(onDismiss: () -> Unit, onAdd: (Topic) -> Unit) {
     var text by remember { mutableStateOf("") }
     var openLeague by remember { mutableStateOf<String?>(null) }
+    val mem = rememberFocusMemory()
     val existing = Repo.prefs.topics.collectAsState().value.map { it.query.lowercase() }.toSet()
 
     Dialog(onDismissRequest = onDismiss) {
@@ -306,7 +308,7 @@ private fun AddTopicDialog(onDismiss: () -> Unit, onAdd: (Topic) -> Unit) {
                         singleLine = true,
                         textStyle = TextStyle(color = Color.White, fontSize = 17.sp),
                         cursorBrush = SolidColor(Pal.Red),
-                        modifier = Modifier.weight(1f).remoteTextField().clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2A2A)).padding(12.dp),
+                        modifier = Modifier.weight(1f).notFocusedFirst().remoteTextField().clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2A2A)).padding(12.dp),
                         decorationBox = { inner ->
                             Box { if (text.isEmpty()) Text("Show, team or keyword", color = Color(0xFF777777), fontSize = 17.sp); inner() }
                         },
@@ -326,7 +328,7 @@ private fun AddTopicDialog(onDismiss: () -> Unit, onAdd: (Topic) -> Unit) {
                 LazyColumn(Modifier.weight(1f, fill = false)) {
                     item { Text("Leagues & events", color = Pal.Red, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 6.dp)) }
                     items(TopicPresets.events) { (label, query) ->
-                        PresetRow(label, query.lowercase() in existing) { onAdd(Topic(label = label, query = query)) }
+                        PresetRow(label, query.lowercase() in existing, Modifier.tvFocus(mem, label, first = query == TopicPresets.events[0].second)) { onAdd(Topic(label = label, query = query)) }
                     }
                     item {
                         Text("Teams", color = Pal.Red, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp, bottom = 2.dp))
@@ -355,9 +357,9 @@ private fun AddTopicDialog(onDismiss: () -> Unit, onAdd: (Topic) -> Unit) {
 }
 
 @Composable
-private fun PresetRow(label: String, added: Boolean, onClick: () -> Unit) {
+private fun PresetRow(label: String, added: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().clickable(enabled = !added, onClick = onClick).padding(vertical = 10.dp),
+        modifier.fillMaxWidth().clickable(enabled = !added, onClick = onClick).padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, color = if (added) Pal.Muted else Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))

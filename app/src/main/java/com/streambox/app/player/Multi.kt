@@ -225,6 +225,7 @@ class MultiActivity : ComponentActivity() {
                 MultiScreen(c, onFull = { i ->
                     val client = Repo.client(c.pid)
                     val list = c.screens.mapNotNull { it.channel }
+                    c.stop() // let go of these first, or the provider may refuse one more
                     if (client != null) play(c.pid, list.map { PlayItem("live", it.id, it.name, it.icon, client.liveUrl(it.id, Repo.prefs.liveFormat), favType = "live") },
                         list.indexOf(c.screens[i].channel))
                 }, onSend = {

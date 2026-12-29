@@ -32,6 +32,7 @@ import androidx.compose.ui.window.Dialog
 import com.streambox.app.FocusMemory
 import com.streambox.app.Tv
 import com.streambox.app.data.LiveStream
+import com.streambox.app.notFocusedFirst
 import com.streambox.app.rememberFocusMemory
 import com.streambox.app.remoteLongPress
 import com.streambox.app.remoteTextField
@@ -172,7 +173,7 @@ fun ChannelPicker(pid: String, onDismiss: () -> Unit, onPick: (LiveStream) -> Un
                     singleLine = true,
                     textStyle = TextStyle(color = Color.White, fontSize = 17.sp),
                     cursorBrush = SolidColor(Pal.Red),
-                    modifier = Modifier.fillMaxWidth().remoteTextField().clip(RoundedCornerShape(8.dp))
+                    modifier = Modifier.fillMaxWidth().notFocusedFirst().remoteTextField().clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFF2A2A2A)).padding(12.dp),
                     decorationBox = { inner ->
                         Box { if (query.isEmpty()) Text("Search channels", color = Color(0xFF777777), fontSize = 17.sp); inner() }

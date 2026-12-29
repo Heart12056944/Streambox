@@ -157,7 +157,7 @@ class TvTest {
         assertTrue("still in the player", CastManager.listener === c)
         ok("Add to favourites"); until("favourite", 4000) { "2" in Repo.prefs.favorites("t1", "live") }; key(OK)
         ok("Sleep timer"); see("30 minutes"); shot("t17_sleep"); Thread.sleep(9000); assertTrue("controls wait for the pop-up", c.inControls); ok("30 minutes"); assertNotNull(c.sleepAt); main { c.cancelSleep() }
-        ok("Subtitles and audio"); see("No subtitles"); shot("t18_tracks"); key(BACK); gone("No subtitles")
+        ok("Subtitles and audio"); see("Subtitles & audio"); shot("t18_tracks"); key(BACK); gone("Subtitles & audio")
         key(BACK); until("controls hidden", 3000) { !c.overlay }; assertTrue(CastManager.listener === c)
         key(KeyEvent.KEYCODE_MENU); see("Presets"); Thread.sleep(500); shot("t19_presets"); key(OK); see("Preset 1"); ok("Set to Hockey Channel 2")
         until("preset saved", 4000) { Repo.prefs.presets("t1")[0]?.id == "2" }
@@ -233,7 +233,7 @@ class TvTest {
         main { TvRemote.seek(80_000) }; until("seek", 8000) { TvRemote.status.pos in 80_000..95_000 && TvRemote.status.playing }
         main { TvRemote.volume(true) }
         net { TvRemote.multi("t1", MultiSetup(listOf(Preset("1", "Hockey Channel 1"), Preset("2", "Hockey Channel 2")), sound = 1)) }
-        until("multiscreen from the phone") { MultiActivity.active?.screens?.count { it.player?.playbackState == 3 } == 2 }; shot("t42_multi_from_phone")
+        until("multiscreen from the phone") { MultiActivity.active?.screens?.count { it.player?.isPlayingNow() == true } == 2 }; shot("t42_multi_from_phone")
         main { TvRemote.play("t1", listOf(live(6)), 0, 0) }; until("back to one picture") { PlayerController.active?.current?.id == "6" && Watching.playing }
         until("multiscreen let go", 8000) { MultiActivity.active == null }
         main { TvRemote.stop() }; until("stopped from the phone", 6000) { PlayerController.active == null }
@@ -255,7 +255,7 @@ class TvTest {
         hold(OK); ok("Make this one bigger"); until("bigger", 3000) { c.big != null }; Thread.sleep(1000); shot("t56_multi_big")
         hold(OK); ok("Remove this screen"); until("removed", 3000) { c.screens.size == 3 }
         key(OK, 1); if (d.wait(Until.findObject(By.text("Watch full screen")), 1500) == null) key(OK); ok("Watch full screen")
-        until("full screen") { PlayerController.active != null && Watching.playing }; key(BACK); until("back in multiscreen") { MultiActivity.active?.screens?.any { it.player?.isPlayingNow() == true } == true }
+        until("full screen") { PlayerController.active != null && Watching.playing }; key(BACK); until("back in multiscreen") { MultiActivity.active?.screens?.any { it.player?.isPlayingNow() == true } == true }; Thread.sleep(1500)
         key(BACK); until("left", 6000) { MultiActivity.active == null && !Watching.playing }; assertEquals(3, Repo.prefs.multi("t1")!!.channels.size)
         open("Sports"); ok("Hockey Channel 2"); until("playing") { Watching.playing }; key(OK); ok("Multiscreen"); until("from the player") { MultiActivity.active?.screens?.first()?.channel?.id == "2" }; key(BACK)
     }
