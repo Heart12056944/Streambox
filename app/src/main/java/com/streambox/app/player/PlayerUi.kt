@@ -21,6 +21,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AspectRatio
+import androidx.compose.material.icons.filled.Bedtime
+import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -64,19 +68,31 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.streambox.app.data.EpgEntry
+import com.streambox.app.data.ProgressItem
 import com.streambox.app.data.RecentItem
 import com.streambox.app.data.Repo
+import com.streambox.app.data.WatchState
+import com.streambox.app.data.Watching
+import com.streambox.app.data.watchState
 import com.streambox.app.data.fmtTime
 import com.streambox.app.data.nowSec
 import com.streambox.app.ui.NetImage
 import com.streambox.app.ui.Pal
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import java.util.Locale
 
-/** Holds the player and the bits of its state the UI reads. */
+/** Holds the player (on the phone, or the TV when casting) and the bits of its state the UI reads. */
 @OptIn(UnstableApi::class)
-class PlayerController(val player: ExoPlayer, private val onPlayingChanged: (Boolean) -> Unit) {
+class PlayerController(
+    val player: ExoPlayer,
+    private val scope: CoroutineScope,
+    private val onPlayingChanged: () -> Unit,
+    private val onSleep: () -> Unit,
+) : CastManager.Listener {
     var pid by mutableStateOf("")
     var items by mutableStateOf(emptyList<PlayItem>())
     var index by mutableIntStateOf(0)
@@ -84,24 +100,45 @@ class PlayerController(val player: ExoPlayer, private val onPlayingChanged: (Boo
     var buffering by mutableStateOf(true)
     var error by mutableStateOf<String?>(null)
     var tracks by mutableStateOf(Tracks.EMPTY)
+    /** Short message over the video, such as "Resumed at 42:10". */
+    var notice by mutableStateOf<String?>(null)
+    /** The live channel you were on before this one. */
+    var lastChannel by mutableStateOf<PlayItem?>(null)
+        private set
 
     val current: PlayItem? get() = items.getOrNull(index)
     val isLive: Boolean get() = current?.kind == "live"
+    val isLocal: Boolean get() = current?.kind == "local"
+    /** Playing on the TV rather than here. Downloads always play on the phone. */
+    val casting: Boolean get() = CastManager.connectedName != null && !isLocal
+
+    /** False while the screen is off or another app is open. */
+    var visible = true
+        set(v) {
+            field = v
+            if (v && restartWhenVisible) { restartWhenVisible = false; playCurrent() }
+        }
+    private var restartWhenVisible = false
+
+    private fun showPlaying(on: Boolean) {
+        isPlaying = on
+        Watching.playing = on && !casting && !isLocal
+        onPlayingChanged()
+    }
 
     init {
         player.addListener(object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
-                onPlayingChanged(playing)
-            }
+            override fun onIsPlayingChanged(playing: Boolean) { if (!casting) showPlaying(playing) }
 
             override fun onPlaybackStateChanged(state: Int) {
+                if (casting) return
                 buffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) error = null
-                if (state == Player.STATE_ENDED && current?.kind == "episode" && index < items.lastIndex) step(1)
+                if (state == Player.STATE_ENDED) finished()
             }
 
             override fun onPlayerError(e: PlaybackException) {
+                if (casting) return
                 if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                     player.seekToDefaultPosition()
                     player.prepare()
@@ -115,32 +152,135 @@ class PlayerController(val player: ExoPlayer, private val onPlayingChanged: (Boo
                 tracks = t
             }
         })
-    }
-
-    fun loadQueue() {
-        pid = PlayQueue.pid
-        items = PlayQueue.items
-        index = PlayQueue.index
-        playCurrent()
-    }
-
-    fun playCurrent() {
-        val item = current ?: return
-        error = null
-        buffering = true
-        val media = MediaItem.Builder().setUri(item.url).apply {
-            if (item.url.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
-        }.build()
-        player.setMediaItem(media)
-        player.prepare()
-        player.playWhenReady = true
-        if (pid.isNotEmpty() && (item.kind == "live" || item.kind == "movie")) {
-            Repo.prefs.addRecent(pid, RecentItem(item.kind, item.id, item.name, item.icon))
+        CastManager.listener = this
+        scope.launch {
+            while (true) {
+                delay(10_000)
+                if (isPlaying) saveProgress()
+            }
         }
     }
 
+    fun release() {
+        saveProgress()
+        if (CastManager.listener === this) CastManager.listener = null
+        Watching.playing = false
+        player.release()
+    }
+
+    // ---------- Position, on whichever screen is playing ----------
+
+    fun position(): Long = if (casting) CastManager.positionMs else player.currentPosition
+    fun duration(): Long =
+        if (casting) CastManager.durationMs else player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+
+    fun seekTo(ms: Long) {
+        if (casting) CastManager.seek(ms) else player.seekTo(ms.coerceAtLeast(0))
+    }
+
+    // ---------- Continue watching ----------
+
+    /** Remembers where you are. Does nothing for live TV, or before the video has actually loaded. */
+    fun saveProgress() {
+        val ready = if (casting) CastManager.active else player.playbackState == Player.STATE_READY
+        if (ready) saveProgressAt(position(), duration())
+    }
+
+    private fun saveProgressAt(pos: Long, dur: Long, ended: Boolean = false) {
+        val item = current?.takeIf { it.resumable } ?: return
+        val prefs = Repo.prefs
+        val old = prefs.progressFor(pidFor(item), item.kind, item.id)
+        val state = if (ended) WatchState.FINISHED else watchState(pos, dur)
+        when {
+            state == WatchState.FINISHED -> {
+                prefs.clearProgress(pidFor(item), item.kind, item.id)
+                // Line up the next episode, unless you've already started it.
+                val next = items.getOrNull(index + 1)?.takeIf { it.kind == "episode" && it.seriesId == item.seriesId }
+                if (item.kind == "episode" && next != null && prefs.progressFor(pid, next.kind, next.id) == null) {
+                    prefs.saveProgress(progressOf(next, 0, 0))
+                }
+            }
+            state == WatchState.IN_PROGRESS -> prefs.saveProgress(progressOf(item, pos, if (dur > 0) dur else old?.dur ?: 0))
+            old != null -> prefs.saveProgress(progressOf(item, 0, if (dur > 0) dur else old.dur)) // went back to the start
+        }
+    }
+
+    private fun pidFor(i: PlayItem) = if (i.kind == "local") "" else pid
+    private fun progressOf(i: PlayItem, pos: Long, dur: Long) =
+        ProgressItem(pidFor(i), i.kind, i.id, i.name, i.icon, i.subtitle, i.ext, i.seriesId, pos, dur)
+
+    /** The movie or episode played to the end. */
+    private fun finished() {
+        saveProgressAt(0, 0, ended = true)
+        when {
+            stopAfterCurrent -> sleepNow()
+            current?.kind == "episode" && index < items.lastIndex -> { index++; playCurrent() }
+            else -> showPlaying(false)
+        }
+    }
+
+    // ---------- Choosing what to play ----------
+
+    fun loadQueue() {
+        saveProgress()
+        pid = PlayQueue.pid
+        items = PlayQueue.items
+        index = PlayQueue.index
+        val item = current ?: return
+        if (casting && CastManager.loadedKey == keyOf(item)) { // back to what's already on the TV
+            error = null
+            findLastChannel(item)
+            onCastStatus()
+        } else {
+            playCurrent()
+        }
+    }
+
+    private fun keyOf(i: PlayItem) = "$pid|${i.kind}|${i.id}"
+
+    fun playCurrent() {
+        val item = current ?: return
+        val saved = if (item.resumable) Repo.prefs.progressFor(pidFor(item), item.kind, item.id) else null
+        // A few seconds early, to get your bearings.
+        playFrom(item, saved?.pos?.takeIf { it >= 30_000 }?.minus(3_000) ?: 0L)
+        if (pid.isNotEmpty() && (item.kind == "live" || item.kind == "movie")) {
+            Repo.prefs.addRecent(pid, RecentItem(item.kind, item.id, item.name, item.icon))
+        }
+        findLastChannel(item)
+    }
+
+    private fun playFrom(item: PlayItem, start: Long) {
+        error = null
+        buffering = true
+        player.volume = 1f
+        notice = if (start > 0) "Resumed at ${fmtMs(start)}" else null
+        if (casting) {
+            player.stop()
+            CastManager.load(keyOf(item), castUrl(item.kind, item.url), item.name, item.subtitle, item.icon, item.kind == "live", start)
+            return
+        }
+        val media = MediaItem.Builder().setUri(item.url).apply {
+            if (item.url.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
+        }.build()
+        if (start > 0) player.setMediaItem(media, start) else player.setMediaItem(media)
+        player.prepare()
+        player.playWhenReady = true
+    }
+
+    private fun findLastChannel(item: PlayItem) {
+        val client = if (item.kind == "live" && pid.isNotEmpty()) Repo.client(pid) else null
+        lastChannel = if (client == null) null else
+            Repo.prefs.recents(pid).firstOrNull { it.type == "live" && it.id != item.id }?.let {
+                PlayItem("live", it.id, it.name, it.icon, client.liveUrl(it.id, Repo.prefs.liveFormat), favType = "live")
+            }
+    }
+
+    /** Flips back to the previous live channel; again to return. */
+    fun flipChannel() { lastChannel?.let { playItem(it) } }
+
     /** Jump to a specific item (used by presets); adds it to the queue if it isn't there. */
     fun playItem(item: PlayItem) {
+        saveProgress()
         val i = items.indexOfFirst { it.kind == item.kind && it.id == item.id }
         if (i >= 0) {
             index = i
@@ -154,16 +294,97 @@ class PlayerController(val player: ExoPlayer, private val onPlayingChanged: (Boo
     /** Next/previous channel (or episode). */
     fun step(delta: Int) {
         if (items.size < 2) return
+        saveProgress()
         index = (index + delta).mod(items.size)
         playCurrent()
     }
 
     fun togglePlay() {
-        if (player.isPlaying) player.pause()
+        if (casting) {
+            if (CastManager.active) CastManager.toggle() else playCurrent()
+            return
+        }
+        if (player.isPlaying) { player.pause(); saveProgress() }
         else {
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
             player.play()
         }
+    }
+
+    // ---------- Sleep timer ----------
+
+    /** Clock time (epoch ms) when playback will stop, or null. */
+    var sleepAt by mutableStateOf<Long?>(null)
+        private set
+    var stopAfterCurrent by mutableStateOf(false)
+        private set
+    private var sleepJob: Job? = null
+
+    fun sleepAt(epochMs: Long) {
+        cancelSleep()
+        sleepAt = epochMs
+        sleepJob = scope.launch {
+            delay((epochMs - System.currentTimeMillis()).coerceAtLeast(0))
+            for (i in 10 downTo 0) { player.volume = i / 10f; delay(500) } // fade out
+            sleepNow()
+        }
+    }
+
+    fun sleepAfterCurrent() { cancelSleep(); stopAfterCurrent = true }
+
+    fun cancelSleep() {
+        sleepJob?.cancel()
+        sleepJob = null
+        sleepAt = null
+        stopAfterCurrent = false
+        player.volume = 1f
+    }
+
+    private fun sleepNow() {
+        saveProgress()
+        sleepAt = null
+        stopAfterCurrent = false
+        if (casting) CastManager.disconnect() else player.pause()
+        onSleep()
+    }
+
+    // ---------- Chromecast ----------
+
+    override fun onCastConnected() {
+        val item = current ?: return
+        if (isLocal) { notice = "Downloads play on your phone only"; return }
+        if (CastManager.loadedKey == keyOf(item)) { onCastStatus(); return } // reconnected to our own stream
+        val ready = player.playbackState == Player.STATE_READY
+        val pos = if (ready && !isLive) player.currentPosition else 0L
+        if (ready) saveProgressAt(player.currentPosition, player.duration.coerceAtLeast(0))
+        if (pos > 0) playFrom(item, pos) else playCurrent()
+        notice = null
+        Watching.playing = false
+        onPlayingChanged()
+    }
+
+    override fun onCastDisconnected(positionMs: Long) {
+        if (current == null || isLocal) return
+        if (positionMs > 0) saveProgressAt(positionMs, 0)
+        isPlaying = false
+        onPlayingChanged()
+        if (visible) playCurrent() else restartWhenVisible = true
+    }
+
+    override fun onCastStatus() {
+        if (!casting) return
+        buffering = CastManager.buffering
+        if (CastManager.playing) error = null
+        showPlaying(CastManager.playing)
+    }
+
+    override fun onCastFinished() { if (casting) finished() }
+
+    override fun onCastError(message: String) {
+        if (!casting) return
+        buffering = false
+        showPlaying(false)
+        error = message
     }
 
     private fun describe(e: PlaybackException): String {
@@ -185,7 +406,7 @@ class PlayerController(val player: ExoPlayer, private val onPlayingChanged: (Boo
     }
 }
 
-private fun fmtMs(ms: Long): String {
+fun fmtMs(ms: Long): String {
     val s = (ms / 1000).coerceAtLeast(0)
     val h = s / 3600
     val m = (s % 3600) / 60
@@ -203,6 +424,8 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     var poke by remember { mutableIntStateOf(0) }
     var showTracks by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
+    var showCast by remember { mutableStateOf(false) }
+    var showSleep by remember { mutableStateOf(false) }
     var pos by remember { mutableLongStateOf(0L) }
     var dur by remember { mutableLongStateOf(0L) }
 
@@ -210,12 +433,14 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     LaunchedEffect(overlay, poke, c.isPlaying) {
         if (overlay && c.isPlaying) { delay(5000); overlay = false }
     }
+    // Counted from when the video appears, not from when it started loading.
+    LaunchedEffect(c.notice, c.buffering) { if (c.notice != null && !c.buffering) { delay(3000); c.notice = null } }
     LaunchedEffect(resizeLabel) { if (resizeLabel != null) { delay(1200); resizeLabel = null } }
     LaunchedEffect(c.index, c.items) { overlay = true; poke++ }
     LaunchedEffect(item, overlay) {
         while (overlay) {
-            pos = c.player.currentPosition
-            dur = c.player.duration.takeIf { it != C.TIME_UNSET && it > 0 } ?: 0L
+            pos = c.position()
+            dur = c.duration()
             delay(500)
         }
     }
@@ -231,7 +456,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     val favs by favFlow.collectAsState(initial = emptySet())
 
     fun seekBy(ms: Long) {
-        c.player.seekTo((c.player.currentPosition + ms).coerceAtLeast(0))
+        c.seekTo((c.position() + ms).coerceAtLeast(0))
         poke++
     }
 
@@ -301,6 +526,14 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
             )
         }
 
+        if (c.casting && !inPip) {
+            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(Icons.Filled.CastConnected, null, tint = Color(0xFF777777), modifier = Modifier.size(56.dp))
+                Spacer(Modifier.height(72.dp))
+                Text("Playing on ${CastManager.connectedName}", color = Color.White, fontSize = 18.sp)
+            }
+        }
+
         if (c.buffering && c.error == null) {
             CircularProgressIndicator(
                 Modifier.align(Alignment.Center).size(if (inPip) 24.dp else 56.dp),
@@ -326,7 +559,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
             }
         }
 
-        resizeLabel?.let {
+        (resizeLabel ?: c.notice?.takeIf { !c.buffering })?.let {
             Text(
                 it,
                 color = Color.White, fontSize = 18.sp,
@@ -344,11 +577,28 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                     )
                     CircleButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", Modifier.align(Alignment.TopStart).padding(20.dp), onBack)
 
+                    Row(Modifier.align(Alignment.TopEnd).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (CastManager.available && !c.isLocal) {
+                        IconButton(onClick = { showCast = true }, modifier = Modifier.size(60.dp)) {
+                            Icon(
+                                if (c.casting) Icons.Filled.CastConnected else Icons.Filled.Cast,
+                                if (c.casting) "Casting to ${CastManager.connectedName}" else "Cast to a TV",
+                                tint = if (c.casting) Pal.Blue else Color.White, modifier = Modifier.size(32.dp),
+                            )
+                        }
+                    }
+                    if (!c.casting) {
+                        val timerOn = c.sleepAt != null || c.stopAfterCurrent
+                        IconButton(onClick = { showSleep = true }, modifier = Modifier.size(60.dp)) {
+                            Icon(Icons.Filled.Bedtime, if (timerOn) "Sleep timer is on" else "Sleep timer",
+                                tint = if (timerOn) Pal.Yellow else Color.White, modifier = Modifier.size(32.dp))
+                        }
+                    }
                     if (favType != null && c.pid.isNotEmpty()) {
                         val fav = item.id in favs
                         IconButton(
                             onClick = { Repo.prefs.toggleFavorite(c.pid, favType, item.id); poke++ },
-                            modifier = Modifier.align(Alignment.TopEnd).padding(16.dp).size(60.dp),
+                            modifier = Modifier.size(60.dp),
                         ) {
                             Icon(
                                 if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -357,37 +607,46 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                             )
                         }
                     }
+                    }
 
-                    if (c.isLive && c.items.size > 1) {
-                        Column(Modifier.align(Alignment.CenterEnd).padding(end = 20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                            CircleButton(Icons.Filled.KeyboardArrowUp, "Previous channel") { c.step(-1) }
-                            CircleButton(Icons.Filled.KeyboardArrowDown, "Next channel") { c.step(1) }
+                    val last = c.lastChannel
+                    if (c.isLive && (c.items.size > 1 || last != null)) {
+                        Column(Modifier.align(Alignment.CenterEnd).padding(end = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (c.items.size > 1) CircleButton(Icons.Filled.KeyboardArrowUp, "Previous channel") { c.step(-1) }
+                            if (last != null) CircleButton(Icons.Filled.SwapVert, "Back to ${last.name}") { c.flipChannel() }
+                            if (c.items.size > 1) CircleButton(Icons.Filled.KeyboardArrowDown, "Next channel") { c.step(1) }
                         }
                     }
 
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                        if (!c.isLive && dur > 0) SeekRow(pos, dur) { c.player.seekTo(it); poke++ }
+                        if (!c.isLive && dur > 0) SeekRow(pos, dur) { c.seekTo(it); poke++ }
 
-                        Row(
-                            Modifier.fillMaxWidth().background(Color(0xE6141414))
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            NetImage(item.icon, Modifier.size(width = 76.dp, height = 52.dp).clip(RoundedCornerShape(4.dp)))
-                            Spacer(Modifier.width(14.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(item.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
-                                Text(subtitleFor(item, c.isLive, epg, pos, dur), color = Pal.Blue, fontSize = 16.sp,
-                                    maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
+                        BoxWithConstraints(Modifier.fillMaxWidth().background(Color(0xE6141414)).padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        val narrow = maxWidth < 620.dp
+                        val titleBlock: @Composable (Modifier) -> Unit = { m ->
+                            Row(m, verticalAlignment = Alignment.CenterVertically) {
+                                NetImage(item.icon, Modifier.size(width = 76.dp, height = 52.dp).clip(RoundedCornerShape(4.dp)))
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(item.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
+                                    Text(subtitleFor(item, c.isLive, epg, pos, dur), color = Pal.Blue, fontSize = 16.sp,
+                                        maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
+                                }
                             }
+                        }
+                        Column {
+                        if (narrow) titleBlock(Modifier.fillMaxWidth())
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = if (narrow) Arrangement.SpaceEvenly else Arrangement.Start) {
+                            if (!narrow) titleBlock(Modifier.weight(1f))
                             if (c.isLive && epg.isNotEmpty()) BarButton(Icons.Filled.Schedule, "Programme guide") { showGuide = true }
                             if (!c.isLive) BarButton(Icons.Filled.Replay10, "Back 10 seconds") { seekBy(-10_000) }
                             BarButton(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (c.isPlaying) "Pause" else "Play", big = true) {
                                 c.togglePlay(); poke++
                             }
                             if (!c.isLive) BarButton(Icons.Filled.Forward10, "Forward 10 seconds") { seekBy(10_000) }
-                            BarButton(Icons.Filled.AspectRatio, "Aspect ratio", tint = Pal.Yellow) {
+                            if (!c.casting) BarButton(Icons.Filled.AspectRatio, "Aspect ratio", tint = Pal.Yellow) {
                                 val (mode, label) = when (resize) {
                                     AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Zoom"
                                     AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL to "Stretch"
@@ -395,12 +654,14 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                                 }
                                 resize = mode; resizeLabel = label; poke++
                             }
-                            BarButton(Icons.Filled.PictureInPictureAlt, "Picture in picture") { onPip() }
+                            if (!c.casting) BarButton(Icons.Filled.PictureInPictureAlt, "Picture in picture") { onPip() }
                             if (c.isLive && c.pid.isNotEmpty()) {
                                 BarButton(Icons.Filled.Dashboard, if (showPresets) "Hide presets" else "Show presets",
                                     tint = if (showPresets) Pal.Red else Color.White) { presetsChoice = !showPresets || fullscreen; fullscreen = false; poke++ }
                             }
-                            BarButton(Icons.Filled.Subtitles, "Subtitles and audio") { showTracks = true }
+                            if (!c.casting) BarButton(Icons.Filled.Subtitles, "Subtitles and audio") { showTracks = true }
+                        }
+                        }
                         }
                     }
                 }
@@ -417,6 +678,8 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     }
 
     if (showTracks) TracksDialog(c) { showTracks = false }
+    if (showCast) CastDialog { showCast = false }
+    if (showSleep) SleepDialog(c, epg) { showSleep = false }
     if (showGuide) GuideDialog(item.name, epg) { showGuide = false }
 }
 

@@ -94,6 +94,7 @@ class Prefs(context: Context) {
     fun delete(id: String) {
         saveProfiles(_profiles.value.filterNot { it.id == id })
         sp.edit().remove("recents_$id").apply()
+        saveProgressList(_progress.value.filterNot { it.pid == id })
     }
 
     /** The starred profile opens automatically on launch. Only one can be starred. */
@@ -144,6 +145,33 @@ class Prefs(context: Context) {
         val list = (listOf(item) + recents(pid).filterNot { it.type == item.type && it.id == item.id }).take(60)
         sp.edit().putString("recents_$pid", json.encodeToString(list)).apply()
     }
+
+    // ---------- Continue watching ----------
+
+    private val _progress = MutableStateFlow(
+        runCatching { json.decodeFromString<List<ProgressItem>>(sp.getString("progress", "[]") ?: "[]") }.getOrDefault(emptyList())
+    )
+    val progress: StateFlow<List<ProgressItem>> = _progress
+
+    private fun saveProgressList(list: List<ProgressItem>) {
+        if (list == _progress.value) return
+        sp.edit().putString("progress", json.encodeToString(list)).apply()
+        _progress.value = list
+    }
+
+    fun progressFor(pid: String, kind: String, id: String): ProgressItem? =
+        _progress.value.firstOrNull { it.same(pid, kind, id) }
+
+    fun saveProgress(p: ProgressItem) =
+        saveProgressList((listOf(p) + _progress.value.filterNot { it.same(p.pid, p.kind, p.id) }).take(200))
+
+    fun clearProgress(pid: String, kind: String, id: String) =
+        saveProgressList(_progress.value.filterNot { it.same(pid, kind, id) })
+
+    /** Takes something off Continue watching: for a series, every episode of it. */
+    fun forgetProgress(p: ProgressItem) = saveProgressList(_progress.value.filterNot {
+        it.same(p.pid, p.kind, p.id) || (p.seriesId != null && it.pid == p.pid && it.seriesId == p.seriesId)
+    })
 
     // ---------- Downloads ----------
 
@@ -277,6 +305,56 @@ class Prefs(context: Context) {
         set += key
         sp.edit().putStringSet("notified", set.takeLast(400).toSet()).apply()
     }
+
+    // ---------- Backup ----------
+
+    fun exportBackup(app: String): BackupFile {
+        val all = sp.all.filterKeys { isBackupKey(it) }
+        return BackupFile(
+            app = app,
+            created = System.currentTimeMillis(),
+            strings = all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap(),
+            sets = all.mapNotNull { (k, v) -> (v as? Set<*>)?.let { k to it.filterIsInstance<String>().toSet() } }.toMap(),
+            bools = all.mapNotNull { (k, v) -> (v as? Boolean)?.let { k to it } }.toMap(),
+        )
+    }
+
+    /** Swaps the backed-up settings in. Call [Repo.reload] afterwards. */
+    fun importBackup(b: BackupFile) {
+        val e = sp.edit()
+        sp.all.keys.filter { isBackupKey(it) }.forEach { e.remove(it) }
+        b.strings.filterKeys { isBackupKey(it) }.forEach { (k, v) -> e.putString(k, v) }
+        b.sets.filterKeys { isBackupKey(it) }.forEach { (k, v) -> e.putStringSet(k, v) }
+        b.bools.filterKeys { isBackupKey(it) }.forEach { (k, v) -> e.putBoolean(k, v) }
+        e.remove("alert_matches")
+        e.commit()
+    }
+
+    // ---------- Updates ----------
+
+    var lastUpdateCheck: Long
+        get() = sp.getLong("update_checked", 0)
+        set(v) = sp.edit().putLong("update_checked", v).apply()
+
+    var latestBuild: Int
+        get() = sp.getInt("update_latest", 0)
+        set(v) = sp.edit().putInt("update_latest", v).apply()
+
+    /** The build you tapped "Later" on, so the notice doesn't nag. */
+    var updateDismissed: Int
+        get() = sp.getInt("update_dismissed", 0)
+        set(v) = sp.edit().putInt("update_dismissed", v).apply()
+
+    // ---------- Download options ----------
+
+    var downloadsWifiOnly: Boolean
+        get() = sp.getBoolean("downloads_wifi_only", false)
+        set(v) = sp.edit().putBoolean("downloads_wifi_only", v).apply()
+
+    /** Most providers allow one connection, so downloads step aside while something is playing. */
+    var pauseDownloadsWhileWatching: Boolean
+        get() = sp.getBoolean("downloads_pause_watching", true)
+        set(v) = sp.edit().putBoolean("downloads_pause_watching", v).apply()
 
     var alertsWifiOnly: Boolean
         get() = sp.getBoolean("alerts_wifi_only", false)

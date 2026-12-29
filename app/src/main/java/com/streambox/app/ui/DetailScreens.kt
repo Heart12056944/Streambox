@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -35,6 +34,8 @@ import com.streambox.app.data.Downloads
 import com.streambox.app.data.Episode
 import com.streambox.app.data.Repo
 import com.streambox.app.player.PlayItem
+import com.streambox.app.player.episodeQueue
+import com.streambox.app.player.fmtMs
 import com.streambox.app.player.play
 
 /** Backdrop + poster header shared by the movie and series pages. */
@@ -115,6 +116,8 @@ fun MovieDetailScreen(pid: String, id: String, onBack: () -> Unit) {
     LoaderBody(loader) { (m, info) ->
         val ext = info?.extension ?: m.extension
         val url = client.movieUrl(m.id, ext)
+        val progress by Repo.prefs.progress.collectAsState()
+        val resume = progress.firstOrNull { it.same(pid, "movie", m.id) && it.pos >= 30_000 }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
             DetailHeader(
                 backdrop = info?.backdrop,
@@ -126,21 +129,21 @@ fun MovieDetailScreen(pid: String, id: String, onBack: () -> Unit) {
                 onFav = { Repo.prefs.toggleFavorite(pid, "movie", m.id) },
             )
             Row(Modifier.padding(16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                fun start() = ctx.play(pid, listOf(PlayItem("movie", m.id, m.name, info?.cover ?: m.icon, url, favType = "movie", ext = ext)), 0)
                 Button(
-                    onClick = { ctx.play(pid, listOf(PlayItem("movie", m.id, m.name, info?.cover ?: m.icon, url, favType = "movie")), 0) },
+                    onClick = { start() },
                     colors = ButtonDefaults.buttonColors(containerColor = Pal.Red),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f).height(54.dp),
                 ) {
                     Icon(Icons.Filled.PlayArrow, null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Play", fontSize = 18.sp)
+                    Text(if (resume != null) "Resume" else "Play", fontSize = 18.sp)
                 }
                 OutlinedButton(
                     onClick = {
                         askNotifications()
-                        val ok = Downloads.enqueue(ctx, url, m.name, ext, info?.cover ?: m.icon)
-                        Toast.makeText(ctx, if (ok) "Downloading — see Downloads on the home screen" else "Couldn't start the download", Toast.LENGTH_SHORT).show()
+                        toastAdded(ctx, Downloads.enqueue(ctx, url, m.name, ext, info?.cover ?: m.icon))
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.height(54.dp),
@@ -148,6 +151,15 @@ fun MovieDetailScreen(pid: String, id: String, onBack: () -> Unit) {
                     Icon(Icons.Filled.Download, null, tint = Color.White)
                     Spacer(Modifier.width(8.dp))
                     Text("Download", color = Color.White)
+                }
+            }
+            if (resume != null) {
+                Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Stopped at ${fmtMs(resume.pos)}, ${timeLeft(resume)}", color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = {
+                        Repo.prefs.clearProgress(pid, "movie", m.id)
+                        ctx.play(pid, listOf(PlayItem("movie", m.id, m.name, info?.cover ?: m.icon, url, favType = "movie", ext = ext)), 0)
+                    }) { Text("Start over", color = Pal.Blue) }
                 }
             }
             Section("Genre", info?.genre)
@@ -158,6 +170,12 @@ fun MovieDetailScreen(pid: String, id: String, onBack: () -> Unit) {
         }
     }
 }
+
+private fun toastAdded(ctx: android.content.Context, r: Downloads.Added) = Toast.makeText(ctx, when (r) {
+    Downloads.Added.NEW -> "Added to Downloads"
+    Downloads.Added.ALREADY -> "Already in your downloads"
+    Downloads.Added.FAILED -> "Couldn't start the download"
+}, Toast.LENGTH_SHORT).show()
 
 // ---------- Series ----------
 
@@ -179,14 +197,30 @@ fun SeriesDetailScreen(pid: String, id: String, onBack: () -> Unit) {
         val current = season?.takeIf { it in info.seasons } ?: seasons.firstOrNull()
         val episodes = current?.let { info.seasons[it] }.orEmpty()
 
-        fun playEpisode(i: Int) {
-            val queue = episodes.map { e ->
-                PlayItem(
-                    "episode", e.id, "S${e.season} E${e.num} · ${e.title}", e.image ?: info.cover ?: item?.cover,
-                    client.episodeUrl(e.id, e.extension), subtitle = info.name.ifBlank { item?.name },
-                )
-            }
-            ctx.play(pid, queue, i)
+        val progress by Repo.prefs.progress.collectAsState()
+        var confirmSeason by remember { mutableStateOf(false) }
+
+        fun playEpisode(e: Episode) {
+            val queue = episodeQueue(client, id, info, item?.name, item?.cover)
+            ctx.play(pid, queue, queue.indexOfFirst { it.id == e.id }.coerceAtLeast(0))
+        }
+        fun request(e: Episode) = Downloads.Request(
+            client.episodeUrl(e.id, e.extension),
+            "${info.name.ifBlank { item?.name ?: "" }} S${e.season}E${e.num} ${e.title}".trim(), e.extension, e.image ?: info.cover,
+        )
+        if (confirmSeason) {
+            AlertDialog(
+                onDismissRequest = { confirmSeason = false },
+                title = { Text("Download season $current?") },
+                text = { Text("${episodes.size} episodes, one after another. Any you already have are skipped.") },
+                confirmButton = { TextButton(onClick = {
+                    confirmSeason = false
+                    askNotifications()
+                    val n = Downloads.enqueueAll(ctx, episodes.map { request(it) })
+                    Toast.makeText(ctx, if (n > 0) "$n episodes added to Downloads" else "You already have this season", Toast.LENGTH_SHORT).show()
+                }) { Text("Download", color = Pal.Red) } },
+                dismissButton = { TextButton(onClick = { confirmSeason = false }) { Text("Cancel") } },
+            )
         }
 
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
@@ -227,14 +261,18 @@ fun SeriesDetailScreen(pid: String, id: String, onBack: () -> Unit) {
                         }
                     }
                 }
-                itemsIndexed(episodes, key = { _, e -> e.id }) { i, e ->
-                    EpisodeRow(e, onPlay = { playEpisode(i) }) {
+                if (episodes.size > 1) item {
+                    TextButton(onClick = { confirmSeason = true }, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Icon(Icons.Filled.Download, null, tint = Pal.Blue)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Download season $current (${episodes.size} episodes)", color = Pal.Blue)
+                    }
+                }
+                items(episodes, key = { it.id }) { e ->
+                    EpisodeRow(e, progress.firstOrNull { it.same(pid, "episode", e.id) }?.fraction ?: 0f, onPlay = { playEpisode(e) }) {
                         askNotifications()
-                        val ok = Downloads.enqueue(
-                            ctx, client.episodeUrl(e.id, e.extension),
-                            "${info.name} S${e.season}E${e.num} ${e.title}", e.extension, e.image ?: info.cover,
-                        )
-                        Toast.makeText(ctx, if (ok) "Downloading — see Downloads on the home screen" else "Couldn't start the download", Toast.LENGTH_SHORT).show()
+                        val r = request(e)
+                        toastAdded(ctx, Downloads.enqueue(ctx, r.url, r.name, r.ext, r.icon))
                     }
                 }
             }
@@ -243,7 +281,7 @@ fun SeriesDetailScreen(pid: String, id: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun EpisodeRow(e: Episode, onPlay: () -> Unit, onDownload: () -> Unit) {
+private fun EpisodeRow(e: Episode, watched: Float, onPlay: () -> Unit, onDownload: () -> Unit) {
     FocusCard(onPlay, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp)) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
@@ -252,6 +290,7 @@ private fun EpisodeRow(e: Episode, onPlay: () -> Unit, onDownload: () -> Unit) {
                     fallback = Icons.Filled.Movie, contentScale = ContentScale.Crop, background = Color(0xFF1A1A1A),
                 )
                 Icon(Icons.Filled.PlayArrow, null, tint = Color.White, modifier = Modifier.align(Alignment.Center).size(30.dp))
+                Box(Modifier.align(Alignment.BottomStart).width(132.dp)) { ProgressLine(watched) }
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {

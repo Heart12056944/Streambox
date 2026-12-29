@@ -20,6 +20,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -69,7 +70,8 @@ class PlayerActivity : ComponentActivity() {
             )
             .build()
 
-        controller = PlayerController(player) { playing -> updatePipParams(playing) }
+        CastManager.init(this)
+        controller = PlayerController(player, lifecycleScope, onPlayingChanged = { playbackChanged() }, onSleep = { finish() })
         controller.loadQueue()
         addOnPictureInPictureModeChangedListener(pipListener)
         updatePipParams(true)
@@ -84,6 +86,19 @@ class PlayerActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    /** Keep the screen on and offer picture-in-picture only while the video is on this phone. */
+    private fun playbackChanged() {
+        val here = !controller.casting
+        if (here) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        updatePipParams(controller.isPlaying && here)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::controller.isInitialized) controller.visible = true
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -161,15 +176,29 @@ class PlayerActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && ::player.isInitialized && player.isPlaying) enterPip()
     }
 
+    /** Leaving with Back: stop now. Android may not get round to onStop for several seconds. */
+    override fun onPause() {
+        super.onPause()
+        if (isFinishing && ::controller.isInitialized) {
+            controller.visible = false
+            controller.saveProgress()
+            player.pause()
+        }
+    }
+
     override fun onStop() {
         super.onStop()
-        if (::player.isInitialized && !isInPictureInPictureMode) player.pause()
+        if (::controller.isInitialized && !isInPictureInPictureMode) {
+            controller.visible = false
+            controller.saveProgress()
+            player.pause()
+        }
     }
 
     override fun onDestroy() {
-        if (::player.isInitialized) {
+        if (::controller.isInitialized) {
             removeOnPictureInPictureModeChangedListener(pipListener)
-            player.release()
+            controller.release()
         }
         super.onDestroy()
     }
@@ -179,6 +208,9 @@ class PlayerActivity : ComponentActivity() {
         when (keyCode) {
             KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> { controller.step(-1); return true }
             KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> { controller.step(1); return true }
+            KeyEvent.KEYCODE_LAST_CHANNEL -> { controller.flipChannel(); return true }
+            KeyEvent.KEYCODE_VOLUME_UP -> if (controller.casting && CastManager.volume(0.05)) return true
+            KeyEvent.KEYCODE_VOLUME_DOWN -> if (controller.casting && CastManager.volume(-0.05)) return true
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_SPACE -> { controller.togglePlay(); return true }
         }
         return super.onKeyDown(keyCode, event)

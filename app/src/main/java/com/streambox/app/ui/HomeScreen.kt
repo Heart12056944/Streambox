@@ -2,7 +2,9 @@ package com.streambox.app.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LiveTv
@@ -41,6 +43,7 @@ fun HomeScreen(
     onDownloads: () -> Unit,
     onReplay: () -> Unit,
     onAlerts: () -> Unit,
+    onSearch: () -> Unit,
 ) {
     val profile = Repo.profile(pid)
     if (profile == null) {
@@ -113,18 +116,27 @@ fun HomeScreen(
             },
         )
 
+        val watching = rememberContinueWatching(pid)
+        BoxWithConstraints(Modifier.weight(1f)) {
+        // The three tiles share whatever height is left; on short screens the page scrolls instead.
+        val others = 16.dp * 2 + (48 + 16).dp + (72 + 16).dp + if (watching.isEmpty()) 0.dp else (114 + 16).dp
+        val tile = ((maxHeight - others - 32.dp) / 3).coerceAtLeast(110.dp)
         Column(
-            Modifier.weight(1f).padding(horizontal = 16.dp, vertical = 16.dp),
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            HomeTile("LIVE TV", Modifier.weight(1f), { onSection("live") }) { LiveBackdrop() }
-            HomeTile("MOVIES", Modifier.weight(1f), { onSection("movie") }) { PosterCollage(posters, 0.5f) }
-            HomeTile("SERIES", Modifier.weight(1f), { onSection("series") }) { PosterCollage(covers, 0.72f) }
+            UpdateNotice()
+            SearchPill(onSearch)
+            if (watching.isNotEmpty()) ContinueWatchingRow(watching)
+            HomeTile("LIVE TV", Modifier.height(tile), { onSection("live") }) { LiveBackdrop() }
+            HomeTile("MOVIES", Modifier.height(tile), { onSection("movie") }) { PosterCollage(posters, 0.5f) }
+            HomeTile("SERIES", Modifier.height(tile), { onSection("series") }) { PosterCollage(covers, 0.72f) }
 
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 BigButton("Downloads", Icons.Filled.Download, Pal.Red, Modifier.weight(1f), onDownloads)
                 BigButton("Replay", Icons.Filled.Replay, Pal.Slate, Modifier.weight(1f), onReplay)
             }
+        }
         }
     }
 
