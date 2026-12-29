@@ -198,8 +198,21 @@ class Prefs(context: Context) {
 
     // ---------- Watch alerts ----------
 
+    /** True when topics saved by an older version were updated to stricter matching this launch. */
+    var topicsUpgraded = false
+        private set
+
     private val _topics = MutableStateFlow(
-        runCatching { json.decodeFromString<List<Topic>>(sp.getString("topics", "[]") ?: "[]") }.getOrDefault(emptyList())
+        runCatching { json.decodeFromString<List<Topic>>(sp.getString("topics", "[]") ?: "[]") }
+            .getOrDefault(emptyList())
+            .let { saved ->
+                val upgraded = saved.map { t -> TopicPresets.queryFor(t.label)?.let { q -> t.copy(query = q) } ?: t }
+                if (upgraded != saved) {
+                    topicsUpgraded = true
+                    sp.edit().putString("topics", json.encodeToString(upgraded)).apply()
+                }
+                upgraded
+            }
     )
     val topics: StateFlow<List<Topic>> = _topics
 

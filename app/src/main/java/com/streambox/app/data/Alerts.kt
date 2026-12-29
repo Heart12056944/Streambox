@@ -80,11 +80,23 @@ data class ScanStatus(
     val message: String? = null,
 )
 
+/** Lower-case words with accents removed: "Montréal: Tiger-Cats" → [montreal, tiger, cats]. */
+private fun words(text: String): List<String> =
+    java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
+        .replace(Regex("\\p{M}+"), "")
+        .split(Regex("[^a-z0-9]+"))
+        .filter { it.isNotEmpty() }
+
+/**
+ * Every word of one alternative must appear as a whole word in the title ("sun" doesn't match
+ * "sunday"); plurals and possessives still count ("junior" matches "juniors", "nhl" matches "nhl's").
+ */
 fun Topic.matches(title: String): Boolean {
-    val t = title.lowercase()
+    val titleWords = words(title).toHashSet()
+    fun has(w: String) = w in titleWords || "${w}s" in titleWords || "${w}es" in titleWords
     return query.split('|').any { alt ->
-        val words = alt.lowercase().split(Regex("\\s+")).filter { it.isNotBlank() }
-        words.isNotEmpty() && words.all { t.contains(it) }
+        val q = words(alt)
+        q.isNotEmpty() && q.all { has(it) }
     }
 }
 
@@ -117,6 +129,11 @@ object TopicPresets {
 
     class TeamLeague(val name: String, val teams: List<Pair<String, String>>)
 
+    /** Current query for a preset's label, used to upgrade topics saved by older versions. */
+    fun queryFor(label: String): String? =
+        events.firstOrNull { it.first == label }?.second
+            ?: teamLeagues.asSequence().flatMap { it.teams.asSequence() }.firstOrNull { it.first == label }?.second
+
     /**
      * Teams as label → query. A team matches on its full name, or on "LEAGUE nickname" /
      * "sport nickname", so generic nicknames ("Jets", "Kings") don't catch other sports.
@@ -129,7 +146,6 @@ object TopicPresets {
                 full,
                 if (cityAscii != city) "$cityAscii $nick" else null,
                 "$code $nick",
-                sport?.let { "$it $nick" },
             )
             full to alts.joinToString("|")
         })
