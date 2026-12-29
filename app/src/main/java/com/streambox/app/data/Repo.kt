@@ -30,6 +30,12 @@ object Repo {
         prefs = Prefs(app)
     }
 
+    /** After restoring a backup: read everything again from storage. */
+    fun reload() {
+        prefs = Prefs(app)
+        clearCaches()
+    }
+
     fun profile(id: String): Profile? = prefs.profile(id)
 
     fun client(p: Profile): XtreamClient = synchronized(clients) {

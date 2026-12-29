@@ -11,7 +11,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -33,6 +33,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        com.streambox.app.player.CastManager.init(this)
         setContent {
             StreamboxTheme { AppNav() }
         }
@@ -82,8 +83,8 @@ fun AppNav() {
         else nav.navigate("profiles") { popUpTo(nav.graph.id) { inclusive = true } }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.Black).navigationBarsPadding().imePadding()) {
-        NavHost(navController = nav, startDestination = start) {
+    Column(Modifier.fillMaxSize().background(Color.Black).navigationBarsPadding().imePadding()) {
+        NavHost(navController = nav, startDestination = start, modifier = Modifier.weight(1f)) {
 
             composable("profiles") {
                 ProfilesScreen(
@@ -117,6 +118,7 @@ fun AppNav() {
                     onDownloads = { nav.navigate("downloads") },
                     onReplay = { nav.navigate("replay/$pid") },
                     onAlerts = { nav.navigate("alerts/$pid") },
+                    onSearch = { nav.navigate("search/$pid") },
                 )
             }
 
@@ -162,8 +164,16 @@ fun AppNav() {
                 AlertsScreen(e.arg("pid"), onBack = { nav.popBackStack() })
             }
 
+            composable("search/{pid}") { e ->
+                val pid = e.arg("pid")
+                SearchScreen(pid, onBack = { nav.popBackStack() },
+                    onMovie = { nav.navigate("movie/$pid/${enc(it)}") },
+                    onSeries = { nav.navigate("series/$pid/${enc(it)}") })
+            }
+
             composable("downloads") { DownloadsScreen(onBack = { nav.popBackStack() }) }
             composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
         }
+        CastingBar()
     }
 }

@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -27,7 +28,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import com.streambox.app.MainActivity
+import com.streambox.app.data.Backup
+import com.streambox.app.data.BackupFile
 import com.streambox.app.data.Downloads
+import com.streambox.app.data.Updates
+import com.streambox.app.player.localItem
+import kotlinx.coroutines.launch
 import com.streambox.app.data.Repo
 import com.streambox.app.data.fmtDate
 import com.streambox.app.data.fmtTime
@@ -131,8 +141,21 @@ fun ReplayGuideScreen(pid: String, streamId: String, onBack: () -> Unit) {
 fun DownloadsScreen(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val list by Repo.prefs.downloads.collectAsState()
+    val progress by Repo.prefs.progress.collectAsState()
+    var wifiOnly by remember { mutableStateOf(Repo.prefs.downloadsWifiOnly) }
+    var pauseWatching by remember { mutableStateOf(Repo.prefs.pauseDownloadsWhileWatching) }
+    var options by remember { mutableStateOf(false) }
+    val line = remember(list) { Downloads.pending(list).map { it.id } }
     Column(Modifier.fillMaxSize()) {
-        AppBar("Downloads", onBack)
+        AppBar("Downloads", onBack) {
+            IconButton(onClick = { options = !options }) { Icon(Icons.Filled.Tune, "Download options", tint = if (options) Pal.Red else Color.White) }
+        }
+        if (options) {
+            OptionRow("Download on Wi-Fi only", "Waits for Wi-Fi instead of using mobile data.", wifiOnly) { wifiOnly = it; Downloads.setWifiOnly(ctx, it) }
+            OptionRow("Pause while I'm watching", "Most providers allow one connection at a time. Turn this off if yours allows more.", pauseWatching) {
+                pauseWatching = it; Repo.prefs.pauseDownloadsWhileWatching = it
+            }
+        }
         if (list.isEmpty()) {
             MessageView(Icons.Filled.Download, "No downloads", "Open a movie or episode and tap Download to watch it offline.")
         } else {
@@ -142,8 +165,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                     FocusCard(
                         onClick = {
                             if (done) {
-                                val uri = android.net.Uri.fromFile(java.io.File(d.path)).toString()
-                                ctx.play("", listOf(PlayItem("local", d.id, d.name, d.icon, uri)), 0)
+                                ctx.play("", listOf(localItem(d)), 0)
                             }
                         },
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
@@ -156,14 +178,23 @@ fun DownloadsScreen(onBack: () -> Unit) {
                                 Text(d.name, color = Color.White, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(4.dp))
                                 when (d.status) {
-                                    "done" -> Text("Ready · ${mb(d.total)}", color = Pal.Blue, fontSize = 13.sp)
+                                    "done" -> {
+                                        val p = progress.firstOrNull { it.same("", "local", d.id) && it.pos > 0 }
+                                        Text("Ready · ${mb(d.total)}" + if (p != null) " · ${timeLeft(p)}" else "", color = Pal.Blue, fontSize = 13.sp)
+                                    }
                                     "failed" -> {
                                         Text(d.error ?: "Download failed", color = Pal.Red, fontSize = 13.sp)
                                         TextButton(onClick = { Downloads.retry(ctx, d.id) }, contentPadding = PaddingValues(0.dp)) {
                                             Text("Retry", color = Pal.Blue)
                                         }
                                     }
-                                    "queued" -> Text("Waiting to start…", color = Pal.Muted, fontSize = 13.sp)
+                                    "queued" -> {
+                                        val ahead = line.indexOf(d.id)
+                                        Text(
+                                            if (ahead > 0) "Waiting · $ahead ahead of it" else if (wifiOnly && onMobileData(ctx)) "Waiting for Wi-Fi" else "Starting soon…",
+                                            color = Pal.Muted, fontSize = 13.sp,
+                                        )
+                                    }
                                     else -> {
                                         if (d.total > 0) {
                                             LinearProgressIndicator(progress = { d.done.toFloat() / d.total }, color = Pal.Red, modifier = Modifier.fillMaxWidth())
@@ -171,6 +202,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                                             LinearProgressIndicator(color = Pal.Red, modifier = Modifier.fillMaxWidth())
                                         }
                                         Text("${mb(d.done)} of ${if (d.total > 0) mb(d.total) else "?"}", color = Pal.Muted, fontSize = 12.sp)
+                                        d.error?.let { Text(it, color = Pal.Yellow, fontSize = 12.sp) }
                                     }
                                 }
                             }
@@ -183,6 +215,21 @@ fun DownloadsScreen(onBack: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+private fun onMobileData(ctx: android.content.Context) =
+    ctx.getSystemService(android.net.ConnectivityManager::class.java).isActiveNetworkMetered
+
+@Composable
+private fun OptionRow(title: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().clickable { onChange(!on) }.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Color.White, fontSize = 16.sp)
+            Text(detail, color = Pal.Muted, fontSize = 12.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(checked = on, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = Pal.Red))
     }
 }
 
@@ -227,15 +274,96 @@ fun SettingsScreen(onBack: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             OutlinedButton(onClick = { Repo.clearCaches(); cleared = true }) { Text("Refresh", color = Color.White) }
         }
-        Header("About")
         val ctx = LocalContext.current
+        BackupSection()
+        Header("About")
         val version = remember {
             runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
         }
-        Text("Version $version", color = Color.White, fontSize = 16.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp))
+        UpdateRow(version)
         Text(
             "Streambox plays streams from an Xtream Codes compatible service you already subscribe to. It doesn't include any channels or content of its own.",
             color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun UpdateRow(version: String) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    val newer by Updates.newer.collectAsState()
+    Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Version $version", color = Color.White, fontSize = 16.sp)
+            Text(newer?.let { "Version 1.0.$it is out" } ?: result ?: "", color = if (newer != null) Pal.Blue else Pal.Muted, fontSize = 13.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        if (newer != null) Button(onClick = { openUpdate(ctx) }, colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) { Text("Download") }
+        else OutlinedButton(enabled = !busy, onClick = {
+            busy = true
+            scope.launch {
+                result = try {
+                    Updates.check(ctx)
+                    "You're up to date"
+                } catch (e: Exception) {
+                    "Couldn't check: ${friendlyError(e)}"
+                }
+                busy = false
+            }
+        }) { Text(if (busy) "Checking…" else "Check for updates", color = Color.White) }
+    }
+}
+
+@Composable
+private fun BackupSection() {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var message by remember { mutableStateOf<String?>(null) }
+    var failed by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<BackupFile?>(null) }
+
+    val saver = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        if (uri != null) scope.launch {
+            failed = false
+            message = try { Backup.save(ctx, uri); "Backup saved" } catch (e: Exception) { failed = true; "Couldn't save the backup: ${friendlyError(e)}" }
+        }
+    }
+    val opener = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            try { found = Backup.read(ctx, uri); message = null } catch (e: Exception) { failed = true; message = friendlyError(e) }
+        }
+    }
+
+    Header("Backup")
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) {
+        Text(
+            "Saves your profiles, favourites, presets, alerts, watch progress and settings to a file, for a new phone or a reinstall. " +
+                "Downloads aren't included. The file contains your IPTV login, so keep it private.",
+            color = Pal.Muted, fontSize = 14.sp,
+        )
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = { runCatching { saver.launch(Backup.fileName()) } }) { Text("Save backup", color = Color.White) }
+            OutlinedButton(onClick = { runCatching { opener.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) } }) { Text("Restore", color = Color.White) }
+        }
+        message?.let { Text(it, color = if (failed) Pal.Red else Pal.Blue, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp)) }
+    }
+
+    found?.let { b ->
+        val names = Backup.profilesIn(b).orEmpty().joinToString(", ") { it.name }
+        AlertDialog(
+            onDismissRequest = { found = null },
+            title = { Text("Restore this backup?") },
+            text = { Text("From ${fmtDate(b.created / 1000)}, with: $names.\n\nIt replaces the profiles, favourites, presets, alerts, watch progress and settings in the app now. Downloads stay.") },
+            confirmButton = { TextButton(onClick = {
+                found = null
+                Backup.restore(ctx, b)
+                // Start again from the first screen with the restored settings.
+                ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+            }) { Text("Restore", color = Pal.Red) } },
+            dismissButton = { TextButton(onClick = { found = null }) { Text("Cancel") } },
         )
     }
 }

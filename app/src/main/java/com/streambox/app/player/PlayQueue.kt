@@ -12,7 +12,12 @@ data class PlayItem(
     val url: String,
     val favType: String? = null, // "live" / "movie" when it can be favourited from the player
     val subtitle: String? = null,
-)
+    val ext: String = "mp4",         // movies and episodes: file type, to rebuild the link later
+    val seriesId: String? = null,    // episodes
+) {
+    /** Kinds that remember where you stopped. */
+    val resumable: Boolean get() = kind == "movie" || kind == "episode" || kind == "local"
+}
 
 /**
  * The list being played, held in memory. Channel lists can hold thousands of entries,

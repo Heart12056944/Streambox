@@ -2,6 +2,7 @@ package com.streambox.app.data
 
 import android.content.Context
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
@@ -64,6 +65,33 @@ object GuideCache {
     }
 
     fun writer(ctx: Context, pid: String) = Writer(ctx, pid)
+
+    /** One programme found by [search]. */
+    data class Hit(val channel: String, val title: String, val start: Long, val end: Long)
+
+    /** Programmes on now or later whose title contains every word, soonest first. */
+    suspend fun search(ctx: Context, pid: String, words: List<String>, limit: Int = 400): List<Hit> =
+        withContext(Dispatchers.IO) {
+            val f = file(ctx, pid)
+            if (!f.exists() || words.isEmpty()) return@withContext emptyList()
+            val now = nowSec()
+            val hits = ArrayList<Hit>()
+            runCatching {
+                BufferedReader(InputStreamReader(GZIPInputStream(f.inputStream()), Charsets.UTF_8), 64 * 1024).use { r ->
+                    while (true) {
+                        ensureActive()
+                        val line = r.readLine() ?: break
+                        val parts = line.split('\t', limit = 4)
+                        if (parts.size < 4 || !words.all { parts[3].contains(it, ignoreCase = true) }) continue
+                        val start = parts[1].toLongOrNull() ?: continue
+                        val end = parts[2].toLongOrNull() ?: continue
+                        if (end > now) hits += Hit(parts[0], parts[3], start, end)
+                    }
+                }
+            }
+            ensureActive()
+            hits.sortedBy { it.start }.take(limit)
+        }
 
     /** Programmes for just these XMLTV channel ids (lower-case), sorted by start time. */
     suspend fun load(ctx: Context, pid: String, channels: Set<String>): Map<String, List<EpgEntry>> =

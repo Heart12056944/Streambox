@@ -49,6 +49,10 @@
             </intent-filter>
         </activity>
 
+        <meta-data
+            android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
+            android:value="com.streambox.app.player.CastOptionsProvider" />
+
         <receiver android:name=".data.AlertReceiver" android:exported="false" />
         <receiver android:name=".data.AlertBootReceiver" android:exported="true">
             <intent-filter>
