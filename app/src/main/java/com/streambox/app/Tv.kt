@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.onInterceptKeyBeforeSoftKeyboard
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
@@ -127,9 +128,9 @@ fun Modifier.tvReadable(): Modifier {
     return this.indication(source, TvFocusRing).focusable(interactionSource = source)
 }
 
-/** Remote version of a long press: hold OK, or press the menu (☰) button. */
+/** Remote version of a long press: hold OK. Where it's a favourite ([fav]) ⏯ does it too, or ☰ with [menu]. */
 @Composable
-fun Modifier.remoteLongPress(onLong: (() -> Unit)?): Modifier {
+fun Modifier.remoteLongPress(onLong: (() -> Unit)?, fav: Boolean = false, menu: Boolean = false): Modifier {
     if (!Tv.on || onLong == null) return this
     val act by rememberUpdatedState(onLong)
     val fired = remember { BooleanArray(1) }
@@ -137,7 +138,7 @@ fun Modifier.remoteLongPress(onLong: (() -> Unit)?): Modifier {
         val e = ev.nativeKeyEvent
         val down = e.action == KeyEvent.ACTION_DOWN
         when {
-            e.keyCode == KeyEvent.KEYCODE_MENU -> { if (down && e.repeatCount == 0) act(); true }
+            fav && e.keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE || menu && e.keyCode == KeyEvent.KEYCODE_MENU -> { if (down && e.repeatCount == 0) act(); true }
             !Tv.isOk(e.keyCode) -> false
             down && e.repeatCount == 0 -> { fired[0] = false; false }
             down -> { if (e.eventTime - e.downTime >= 500) fired[0] = true; true }
@@ -159,19 +160,38 @@ fun Modifier.notFocusedFirst(): Modifier {
     return if (ready) this else this.focusProperties { canFocus = false }
 }
 
-/** Lets the remote's up and down leave a text box, and OK bring its keyboard back. */
+/**
+ * Lets the remote's up and down leave a text box, and OK bring its keyboard back. Back closes the
+ * keyboard, then leaves the screen; with [leaveNow] true it leaves straight away. This is decided
+ * before the keyboard sees the key: Fire TV's keeps taking Back, which trapped you in the box.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun Modifier.remoteTextField(): Modifier {
+fun Modifier.remoteTextField(leaveNow: Boolean = false): Modifier {
     if (!Tv.on) return this
+    val back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
+    val leave by rememberUpdatedState(leaveNow)
+    val typing = remember { BooleanArray(1) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
-    return this.onPreviewKeyEvent { ev ->
+    return this.onFocusChanged { typing[0] = it.isFocused }.onInterceptKeyBeforeSoftKeyboard { ev ->
+        val e = ev.nativeKeyEvent
+        if (e.keyCode != KeyEvent.KEYCODE_BACK || back == null) return@onInterceptKeyBeforeSoftKeyboard false
+        if (e.action == KeyEvent.ACTION_UP) {
+            keyboard?.hide()
+            if (typing[0] && !leave) {
+                typing[0] = false
+                focus.moveFocus(FocusDirection.Down) // on to the results, if there are any
+            } else back.onBackPressed()
+        }
+        true
+    }.onPreviewKeyEvent { ev ->
         val e = ev.nativeKeyEvent
         val down = e.action == KeyEvent.ACTION_DOWN
         when (e.keyCode) {
             KeyEvent.KEYCODE_DPAD_UP -> { if (down) focus.moveFocus(FocusDirection.Up); true }
             KeyEvent.KEYCODE_DPAD_DOWN -> { if (down) focus.moveFocus(FocusDirection.Down); true }
-            KeyEvent.KEYCODE_DPAD_CENTER -> { if (down) keyboard?.show(); true }
+            KeyEvent.KEYCODE_DPAD_CENTER -> { if (down) { typing[0] = true; keyboard?.show() }; true }
             else -> false
         }
     }

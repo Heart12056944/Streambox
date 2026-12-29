@@ -290,7 +290,7 @@ private fun MultiScreen(c: MultiController, onFull: (Int) -> Unit, onSend: () ->
                 Tile(
                     s, heard = i == c.sound, names = names,
                     modifier = Modifier.offset(r.x.dp, r.y.dp).size(r.w.dp, r.h.dp)
-                        .tvFocus(mem, "${s.key}", first = i == c.sound).remoteLongPress { if (s.channel != null) menu = i else picking = i },
+                        .tvFocus(mem, "${s.key}", first = i == c.sound).remoteLongPress({ if (s.channel != null) menu = i else picking = i }, menu = true),
                     onFocus = { poke++ },
                     onLong = { if (s.channel != null) menu = i else picking = i },
                 ) {

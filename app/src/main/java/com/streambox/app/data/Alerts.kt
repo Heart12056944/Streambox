@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import okhttp3.Request
@@ -81,7 +82,7 @@ data class ScanStatus(
 )
 
 /** Lower-case words with accents removed: "Montréal: Tiger-Cats" → [montreal, tiger, cats]. */
-private fun words(text: String): List<String> =
+fun titleWords(text: String): List<String> =
     java.text.Normalizer.normalize(text.lowercase(), java.text.Normalizer.Form.NFD)
         .replace(Regex("\\p{M}+"), "")
         .split(Regex("[^a-z0-9]+"))
@@ -96,14 +97,14 @@ private val queryPart = Regex("\"([^\"]+)\"|([^\\s\"]+)")
  * match "Sacramento Kings at Los Angeles Lakers".
  */
 fun Topic.matches(title: String): Boolean {
-    val t = words(title)
+    val t = titleWords(title)
     fun same(q: String, w: String) = w == q || w == "${q}s" || w == "${q}es"
     fun phraseAt(p: List<String>, at: Int) = p.indices.all { k ->
         if (k == p.lastIndex) same(p[k], t[at + k]) else p[k] == t[at + k]
     }
     return query.split('|').any { alt ->
         val phrases = queryPart.findAll(alt).flatMap { m ->
-            if (m.groupValues[1].isNotEmpty()) listOf(words(m.groupValues[1])) else words(m.groupValues[2]).map { listOf(it) }
+            if (m.groupValues[1].isNotEmpty()) listOf(titleWords(m.groupValues[1])) else titleWords(m.groupValues[2]).map { listOf(it) }
         }.filter { it.isNotEmpty() }.toList()
         phrases.isNotEmpty() && phrases.all { p -> (0..t.size - p.size).any { phraseAt(p, it) } }
     }
@@ -370,6 +371,25 @@ object AlertScanner {
             }
         }
 
+        // Games written in channel names. Where the guide has the same game, the channel joins that alert.
+        for (p in prefs.profiles.value) {
+            val streams = runCatching { Repo.client(p).liveStreams() }.getOrNull() ?: continue
+            for (s in streams) {
+                val ev = channelEvent(s.name, now)?.takeIf { it.title.isNotEmpty() } ?: continue
+                val ref = ChannelRef(s.id, s.name, s.icon)
+                val same = found.values.filter { it.pid == p.id && ev.sameGame(it.title) && (ev.start == null || kotlin.math.abs(it.start - ev.start) < 7200) }.minByOrNull { it.start }
+                if (same != null) {
+                    if (same.channels.none { it.streamId == s.id }) found[same.key] = same.copy(channels = (same.channels + ref).take(25))
+                    continue
+                }
+                val at = ev.start ?: continue
+                if (at + 3 * 3600 <= now || at > horizon) continue
+                val topic = topics.firstOrNull { it.matches(ev.title) } ?: continue
+                val key = "${p.id}|${ev.title.lowercase().replace(Regex("[^a-z0-9]"), "")}|$at"
+                found[key] = AlertMatch(key, p.id, topic.id, topic.label, ev.title, at, at + 3 * 3600, listOf(ref))
+            }
+        }
+
         val matches = found.values.sortedBy { it.start }
         prefs.setAlertMatches(matches)
         prefs.setScanStatus(
@@ -452,7 +472,10 @@ object AlertScanner {
 
 const val EVENT_TOPIC = "event"
 
-fun eventKey(pid: String, streamId: String, start: Long) = "$pid|event|$streamId|$start"
+/** A saved show belongs to its title and time, whichever channel you saved it from. */
+fun eventKey(pid: String, title: String, start: Long) = "$pid|event|${titleWords(title).joinToString("")}|$start"
+
+fun AlertMatch.isShow(pid: String, e: EpgEntry) = this.pid == pid && start == e.start && sameTitle(title, e.title)
 
 object AlertAlarms {
     const val MINUTES_BEFORE = 15
@@ -485,19 +508,33 @@ object AlertAlarms {
         ctx.getSystemService(AlarmManager::class.java).cancel(pi)
     }
 
-    /** Heart on a guide programme: notify for just this one airing. Returns true if now added. */
+    private val background = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)
+
+    /**
+     * Heart on a programme: notify for this showing, on every channel that has it. [ch] is where you
+     * saved it; the other channels are looked up in the guide. Returns true if now added.
+     */
     fun toggleEvent(ctx: Context, pid: String, ch: LiveStream, e: EpgEntry): Boolean {
-        val key = eventKey(pid, ch.id, e.start)
-        val existing = Repo.prefs.eventAlerts.value.any { it.key == key }
-        if (existing) {
-            Repo.prefs.removeEventAlert(key)
-            cancel(ctx, key)
+        val existing = Repo.prefs.eventAlerts.value.filter { it.isShow(pid, e) }
+        if (existing.isNotEmpty()) {
+            existing.forEach { Repo.prefs.removeEventAlert(it.key); cancel(ctx, it.key) }
             return false
         }
+        val key = eventKey(pid, e.title, e.start)
         val m = AlertMatch(key, pid, EVENT_TOPIC, "Saved from the guide", e.title, e.start, e.end,
             listOf(ChannelRef(ch.id, ch.name, ch.icon)))
         Repo.prefs.addEventAlert(m)
         schedule(ctx, listOf(m))
+        val app = ctx.applicationContext
+        background.launch {
+            val ids = GuideCache.search(app, pid, titleWords(e.title), limit = 5000)
+                .filter { it.start == e.start && sameTitle(it.title, e.title) }.map { it.channel }.toSet()
+            val others = runCatching { Repo.client(pid)?.liveStreams() }.getOrNull().orEmpty()
+                .filter { it.id != ch.id && it.epgChannelId?.lowercase() in ids }.map { ChannelRef(it.id, it.name, it.icon) }
+            // Not if it was removed again meanwhile
+            if (others.isNotEmpty() && Repo.prefs.eventAlerts.value.any { it.key == key })
+                Repo.prefs.addEventAlert(m.copy(channels = (m.channels + others).distinctBy { it.name.lowercase() }.take(25)))
+        }
         return true
     }
 

@@ -44,6 +44,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.streambox.app.Tv
+import com.streambox.app.data.GuideCache
+import com.streambox.app.data.channelEvent
+import com.streambox.app.data.fmtDate
 import com.streambox.app.data.Category
 import com.streambox.app.rememberFocusMemory
 import com.streambox.app.tvFocus
@@ -57,7 +60,7 @@ import com.streambox.app.player.PlayItem
 import com.streambox.app.player.play
 
 /** Long-press or heart tap: add or remove a favourite, and say which happened. */
-private fun toggleFav(ctx: android.content.Context, pid: String, type: String, id: String, name: String) {
+fun toggleFav(ctx: android.content.Context, pid: String, type: String, id: String, name: String) {
     val wasFav = id in Repo.prefs.favorites(pid, type)
     Repo.prefs.toggleFavorite(pid, type, id)
     android.widget.Toast.makeText(
@@ -254,7 +257,17 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
     val data = loader.value
     val title = data?.let { categoryTitle(catId, it.second, it.first.size) } ?: "Channels"
 
-    val shown = remember(data, catId, favs, s.query, s.sort, s.favOnly) {
+    // Searching looks at what's on, from the saved guide: guide channel id to its next matching show.
+    val guideVersion by GuideCache.version.collectAsState()
+    val hits by produceState<Map<String, GuideCache.Hit>>(emptyMap(), s.query, guideVersion) {
+        val words = s.query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (s.query.trim().length < 2) { value = emptyMap(); return@produceState }
+        kotlinx.coroutines.delay(250) // wait for a pause in typing
+        value = GuideCache.search(ctx, pid, words, limit = 20_000).asReversed().associateBy { it.channel } // soonest wins
+    }
+    fun hit(c: LiveStream) = if (s.query.isBlank()) null else hits[c.epgChannelId?.lowercase()]
+
+    val shown = remember(data, catId, favs, s.query, s.sort, s.favOnly, hits) {
         val streams = data?.first ?: return@remember emptyList<LiveStream>()
         var list = when (catId) {
             CAT_ALL -> streams
@@ -266,8 +279,16 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
             else -> streams.filter { it.categoryId == catId }
         }
         if (s.favOnly) list = list.filter { it.id in favs }
-        if (s.query.isNotBlank()) list = list.filter { it.name.contains(s.query.trim(), ignoreCase = true) }
-        list.applySort(s.sort, { it.name }, { it.added })
+        list = list.applySort(s.sort, { it.name }, { it.added })
+        val q = s.query.trim()
+        if (q.isEmpty()) list else {
+            // Shows first, soonest first. Games written in a channel's name count as shows; plain names come last.
+            val words = q.split(Regex("\\s+"))
+            fun has(t: String) = words.all { t.contains(it, ignoreCase = true) }
+            val shows = list.filter { hit(it) != null }.sortedBy { hit(it)!!.start }
+            val games = list.filter { hit(it) == null && channelEvent(it.name)?.let { e -> has(e.title) } == true }
+            (shows + games + list.filter { has(it.name) }).distinctBy { it.id }
+        }
     }
 
     val mem = rememberFocusMemory()
@@ -284,10 +305,10 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
             when {
                 shown.isEmpty() -> MessageView(
                     Icons.Filled.Tv,
-                    if (s.query.isNotBlank()) "No channels match \"${s.query}\"" else "Nothing here yet",
-                    if (catId == CAT_FAV && s.query.isBlank()) { if (Tv.on) "Hold OK on a channel to add it to favourites." else "Long-press a channel to add it to favourites." } else null,
+                    if (s.query.isNotBlank()) "Nothing on matches \"${s.query}\"" else "Nothing here yet",
+                    if (catId == CAT_FAV && s.query.isBlank()) { if (Tv.on) "Press ⏯ on a channel to add it to favourites." else "Long-press a channel to add it to favourites." } else null,
                 )
-                s.guide -> EpgGuide(
+                s.guide && s.query.isBlank() -> EpgGuide( // results show as a list, with the show that matched
                     pid = pid,
                     channels = shown,
                     client = client,
@@ -314,12 +335,12 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
-                        ChannelTile(ch, client, ch.id in favs, Modifier.tvFocus(mem, ch.id, i == 0), { playAt(i) }) { toggleFav(ctx, pid, "live", ch.id, ch.name) }
+                        ChannelTile(ch, client, ch.id in favs, hit(ch), Modifier.tvFocus(mem, ch.id, i == 0), { playAt(i) }) { toggleFav(ctx, pid, "live", ch.id, ch.name) }
                     }
                 }
                 else -> LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
                     itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
-                        ChannelRow(ch, client, ch.id in favs, Modifier.tvFocus(mem, ch.id, i == 0), { playAt(i) }) { toggleFav(ctx, pid, "live", ch.id, ch.name) }
+                        ChannelRow(ch, client, ch.id in favs, hit(ch), Modifier.tvFocus(mem, ch.id, i == 0), { playAt(i) }) { toggleFav(ctx, pid, "live", ch.id, ch.name) }
                     }
                 }
             }
@@ -328,8 +349,8 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
-    FocusCard(onClick, modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong) {
+private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, hit: GuideCache.Hit?, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
+    FocusCard(onClick, modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong, fav = true) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             NetImage(ch.icon, Modifier.size(width = 76.dp, height = 76.dp).clip(RoundedCornerShape(4.dp)))
             Spacer(Modifier.width(16.dp))
@@ -343,6 +364,7 @@ private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, modif
                     }
                 }
                 Spacer(Modifier.height(4.dp))
+                hit?.let { MatchLine(it) }
                 EpgLines(ch, client, max = 4)
             }
         }
@@ -350,8 +372,8 @@ private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, modif
 }
 
 @Composable
-private fun ChannelTile(ch: LiveStream, client: XtreamClient, fav: Boolean, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
-    FocusCard(onClick, modifier.fillMaxWidth(), onLongClick = onLong) {
+private fun ChannelTile(ch: LiveStream, client: XtreamClient, fav: Boolean, hit: GuideCache.Hit?, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
+    FocusCard(onClick, modifier.fillMaxWidth(), onLongClick = onLong, fav = true) {
         Column(Modifier.padding(12.dp)) {
             Box {
                 NetImage(ch.icon, Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(6.dp)))
@@ -360,6 +382,7 @@ private fun ChannelTile(ch: LiveStream, client: XtreamClient, fav: Boolean, modi
             }
             Spacer(Modifier.height(8.dp))
             SlidingText(ch.name, Color.White, 15.sp, fontWeight = FontWeight.Medium)
+            hit?.let { MatchLine(it) }
             EpgLines(ch, client, max = 1)
         }
     }
@@ -368,8 +391,9 @@ private fun ChannelTile(ch: LiveStream, client: XtreamClient, fav: Boolean, modi
 /** "18:00 - SC" in blue for what's on now, then the next few in grey. Loads lazily as rows appear. */
 @Composable
 private fun EpgLines(ch: LiveStream, client: XtreamClient, max: Int) {
+    val none = channelEvent(ch.name)?.title?.ifEmpty { null } ?: "No EPG info"
     if (ch.epgChannelId.isNullOrBlank()) {
-        Text("No EPG info", color = Pal.Muted, fontSize = 15.sp)
+        SlidingText(none, Pal.Muted, 15.sp)
         return
     }
     val epg by produceState(client.cachedEpg(ch.id), ch.id) {
@@ -379,7 +403,7 @@ private fun EpgLines(ch: LiveStream, client: XtreamClient, max: Int) {
     val upcoming = epg?.filter { it.end > now }?.take(max)
     when {
         upcoming == null -> Text("…", color = Pal.Muted, fontSize = 15.sp)
-        upcoming.isEmpty() -> Text("No EPG info", color = Pal.Muted, fontSize = 15.sp)
+        upcoming.isEmpty() -> SlidingText(none, Pal.Muted, 15.sp)
         else -> upcoming.forEachIndexed { i, e ->
             SlidingText(
                 "${fmtTime(e.start)} - ${e.title}",
@@ -444,7 +468,7 @@ fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> U
                 shown.isEmpty() -> MessageView(
                     Icons.Filled.Movie,
                     if (s.query.isNotBlank()) "Nothing matches \"${s.query}\"" else "Nothing here yet",
-                    if (catId == CAT_FAV && s.query.isBlank()) { if (Tv.on) "Hold OK on a poster to add it to favourites." else "Long-press a poster to add it to favourites." } else null,
+                    if (catId == CAT_FAV && s.query.isBlank()) { if (Tv.on) "Press ⏯ on a poster to add it to favourites." else "Long-press a poster to add it to favourites." } else null,
                 )
                 s.grid -> LazyVerticalGrid(
                     state = gridState,
@@ -469,7 +493,7 @@ fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> U
 
 @Composable
 private fun PosterTile(p: Poster, fav: Boolean, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
-    FocusCard(onClick, modifier.fillMaxWidth(), onLongClick = onLong, shape = RoundedCornerShape(10.dp), color = Color.Transparent) {
+    FocusCard(onClick, modifier.fillMaxWidth(), onLongClick = onLong, fav = true, shape = RoundedCornerShape(10.dp), color = Color.Transparent) {
         Column {
             Box {
                 NetImage(
@@ -491,7 +515,7 @@ private fun PosterTile(p: Poster, fav: Boolean, modifier: Modifier, onClick: () 
 
 @Composable
 private fun PosterRow(p: Poster, fav: Boolean, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
-    FocusCard(onClick, modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong) {
+    FocusCard(onClick, modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong, fav = true) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             NetImage(p.image, Modifier.width(60.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)),
                 fallback = Icons.Filled.Movie, contentScale = ContentScale.Crop, background = Color(0xFF1A1A1A))
@@ -516,4 +540,12 @@ fun RatingBadge(rating: String?, modifier: Modifier = Modifier) {
         Spacer(Modifier.width(3.dp))
         Text(String.format("%.1f", r), color = Color.White, fontSize = 12.sp)
     }
+}
+
+/** The show that made a channel match a search. */
+@Composable
+private fun MatchLine(h: GuideCache.Hit) {
+    val now = nowSec()
+    val at = if (h.start <= now) "On now" else (if (h.start - now > 20 * 3600) fmtDate(h.start, "EEE") + " " else "") + fmtTime(h.start)
+    SlidingText("$at - ${h.title}", Pal.Yellow, 16.sp, fontWeight = FontWeight.Medium)
 }

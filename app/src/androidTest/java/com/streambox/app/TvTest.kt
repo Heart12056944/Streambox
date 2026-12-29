@@ -132,7 +132,7 @@ class TvTest {
         home(); expectFocus("LIVE TV"); key(OK); see("Sports"); ok("Sports"); expectFocus("Hockey Channel 1")
         go("Hockey Channel 3"); shot("t06_list"); hold(OK); until("favourite added", 4000) { "3" in Repo.prefs.favorites("t1", "live") }
         assertNull("holding didn't also play", CastManager.listener)
-        key(KeyEvent.KEYCODE_MENU); until("menu button removes it", 4000) { "3" !in Repo.prefs.favorites("t1", "live") }
+        key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); until("play/pause removes it", 4000) { "3" !in Repo.prefs.favorites("t1", "live") }
         key(OK); until("playing") { Watching.playing }; key(BACK); expectFocus("Hockey Channel 3"); shot("t07_back_on_channel")
         key(BACK); expectFocus("Sports"); key(BACK); expectFocus("LIVE TV")
     }
@@ -185,6 +185,15 @@ class TvTest {
         see("Resume"); assertTrue(Repo.prefs.progressFor("t1", "movie", "100")!!.pos > 20_000)
         key(BACK); Thread.sleep(800); shot("t25_back_to_results"); home(); see("Continue watching"); shot("t26_home_continue")
         go("Hockey Movie"); hold(OK); see("Remove Hockey Movie?"); ok("Remove"); gone("Continue watching")
+    }
+
+    @Test fun g1_search_key_and_back() {
+        home(); expectFocus("LIVE TV"); key(KeyEvent.KEYCODE_MENU); (d.wait(Until.findObject(By.clazz("android.widget.EditText")), 8000) ?: fail2("menu opens search")); Thread.sleep(1500); shot("t60_menu_search")
+        key(BACK); see("LIVE TV", 5000) // one press leaves an empty search, keyboard open or not
+        key(KeyEvent.KEYCODE_MENU); Thread.sleep(1500); type("hockey"); see("On TV", 20000); key(BACK, 1); Thread.sleep(700); shot("t61_after_back"); assertNull("still in search", d.findObject(By.text("LIVE TV")))
+        key(BACK); see("LIVE TV", 5000)
+        Repo.prefs.liveLayout = "guide"; open("LIVE TV", "NHL Stanley Cup"); see("Columbus Blue Jackets @ Boston Bruins"); shot("t62_games"); Repo.prefs.liveLayout = "list"
+        key(KeyEvent.KEYCODE_MENU); (d.wait(Until.findObject(By.clazz("android.widget.EditText")), 8000) ?: fail2("menu from guide")); key(BACK); see("Columbus Blue Jackets")
     }
 
     @Test fun g_series_downloads() {

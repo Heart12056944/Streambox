@@ -225,7 +225,7 @@ fun RowScope.SearchField(query: String, onChange: (String) -> Unit) {
         cursorBrush = SolidColor(Pal.Red),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }), // results are already showing
-        modifier = Modifier.weight(1f).focusRequester(focus).remoteTextField(),
+        modifier = Modifier.weight(1f).focusRequester(focus).remoteTextField(leaveNow = query.isEmpty()),
         decorationBox = { inner ->
             Box {
                 if (query.isEmpty()) Text("Search", color = Color(0xFF777777), fontSize = 22.sp)
@@ -272,6 +272,7 @@ fun FocusCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onLongClick: (() -> Unit)? = null,
+    fav: Boolean = false,
     shape: Shape = RoundedCornerShape(16.dp),
     color: Color = Pal.Card,
     content: @Composable BoxScope.() -> Unit,
@@ -280,7 +281,7 @@ fun FocusCard(
     val focused by source.collectIsFocusedAsState()
     Box(
         modifier
-            .remoteLongPress(onLongClick)
+            .remoteLongPress(onLongClick, fav)
             .clip(shape)
             .background(if (focused) Pal.CardFocused else color)
             .combinedClickable(

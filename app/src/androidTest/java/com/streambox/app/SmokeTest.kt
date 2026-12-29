@@ -73,6 +73,15 @@ class SmokeTest {
         assertEquals("http://x/live/u/p/1.m3u8", castUrl("live", "http://x/live/u/p/1.ts"))
         assertEquals("http://x/movie/u/p/1.ts", castUrl("movie", "http://x/movie/u/p/1.ts"))
         assertEquals("video/x-matroska", castType("http://x/a.mkv?t=1.mp4"))
+        val noon = 1798545600L // Tue 29 Dec 2026, 12:00 UTC
+        fun ev(s: String) = channelEvent(s, noon)?.let { Triple(it.label, it.title, it.start?.minus(noon)?.div(60)) }
+        assertEquals(Triple("NHL 01", "Columbus Blue Jackets @ Boston Bruins", null), ev("NHL 01 : Columbus Blue Jackets @ Boston Bruins"))
+        assertEquals(Triple("NHL 02", "Dallas Stars @ Ottawa Senators", 720L), ev("NHL 02 : Dallas Stars @ Ottawa Senators @ 07:00 PM ET"))
+        assertEquals(Triple("NHL 02", "Dallas Stars vs Ottawa Senators", 2160L), ev("NHL 02 | Dallas Stars vs Ottawa Senators (Dec 30 7PM EST)"))
+        assertEquals(Triple("NFL 3", "Lions at Bears 7:00 PM", null), ev("NFL 3: Lions at Bears 7:00 PM")) // no zone: no guess
+        assertEquals(Triple("NHL 14", "", null), ev("NHL 14 :")); assertNull(ev("TSN 4")); assertNull(ev("Sports 1 : FHD")); assertNull(ev("CTV Vancouver"))
+        val g = channelEvent("NHL 07 : Utah Mammoth @ Vancouver Canucks", noon)!!
+        assertTrue(g.sameGame("NHL Hockey : Utah Mammoth at Vancouver Canucks")); assertFalse(g.sameGame("NHL Hockey : Utah Mammoth at Calgary Flames"))
         assertEquals(23, Updates.buildNumber("build-23")); assertNull(Updates.buildNumber("v1"))
         for (bad in listOf("", "{}", "[1]", "{\"app\":\"other\"}", "{\"app\":\"streambox\",\"strings\":{\"profiles\":\"junk\"}}"))
             try { Backup.parse(bad); fail("accepted: $bad") } catch (e: java.io.IOException) { }
@@ -226,6 +235,22 @@ class SmokeTest {
             home(); tap("Stop"); until("stopped") { "stop" in did }; until("let go", 5000) { CastManager.connectedName == null }
             desc("Play on a TV")!!.click(); tap("Bedroom Fire TV"); see("On Bedroom Fire TV"); tv.stop(); until("notices the TV is gone", 40000) { CastManager.connectedName == null }
         } finally { tv.stop(); inst.runOnMainSync { CastManager.leave() } }
+    }
+
+    @Test fun m_shows_not_channels() {
+        Repo.prefs.liveLayout = "guide"; home(); tap("LIVE TV"); tap("NHL Stanley Cup"); see("Columbus Blue Jackets @ Boston Bruins"); see("Dallas Stars @ Ottawa Senators"); see("Nothing scheduled"); shot("50_games_in_bar")
+        home(); tap("LIVE TV"); tap("Sports"); desc("Search")!!.click(); type("office"); see("- The Office"); shot("51_search_by_show")
+        val e = runBlocking { GuideCache.search(ctx, "t1", listOf("Office")) }.first { it.start > nowSec() }
+        val chans = runBlocking { Repo.client("t1")!!.liveStreams() }; val here = chans.first { it.epgChannelId == e.channel }; val entry = EpgEntry(e.title, "", e.start, e.end)
+        inst.runOnMainSync { assertTrue(AlertAlarms.toggleEvent(ctx, "t1", here, entry)) }
+        until("alert covers every channel with the show", 8000) { Repo.prefs.eventAlerts.value.first { it.start == e.start }.channels.size == 2 }
+        val other = chans.first { it.id == Repo.prefs.eventAlerts.value.first { a -> a.start == e.start }.channels[1].streamId }
+        inst.runOnMainSync { assertFalse("same show from another channel", AlertAlarms.toggleEvent(ctx, "t1", other, entry)) }
+        Repo.prefs.addTopic(Topic(label = "Canucks!", query = "Vancouver Canucks")); Repo.prefs.addTopic(Topic(label = "Stars!", query = "Dallas Stars")); runBlocking { AlertScanner.scan(ctx) }
+        val m = Repo.prefs.alertMatches.value
+        assertTrue("game channel joins the guide's alert", m.any { a -> a.title.contains("Canucks") && a.channels.any { it.streamId == "22" } && a.channels.size > 1 })
+        assertEquals("game from a channel name", listOf("21"), m.single { it.title.startsWith("Dallas Stars") }.channels.map { it.streamId })
+        Repo.prefs.topics.value.filter { it.label.endsWith("!") }.forEach { Repo.prefs.removeTopic(it.id) }; Repo.prefs.liveLayout = "list"
     }
 
     @Test fun j_fold() {

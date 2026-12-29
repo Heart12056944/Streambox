@@ -27,7 +27,7 @@ On a TV it switches to a layout for the remote; nothing changes on phones.
 4. Open Streambox, pick **Set up from your phone**, and scan the code.
 
 Remote, while something plays: OK shows the controls, up/down changes channel, left/right skips in a movie,
-☰ opens presets, Back leaves. In lists, hold OK (or press ☰) for what a long press does on a phone.
+☰ opens presets, Back leaves. Everywhere else, ☰ opens search and ⏯ adds what you're on to favourites (or saves an alert, for an upcoming show).
 
 ## Playing on the TV from a phone
 

@@ -28,7 +28,8 @@ import com.streambox.app.data.AlertAlarms
 import com.streambox.app.data.Alerts
 import com.streambox.app.data.GuideCache
 import com.streambox.app.data.Repo
-import com.streambox.app.data.eventKey
+import com.streambox.app.data.channelEvent
+import com.streambox.app.data.isShow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -104,7 +105,6 @@ fun EpgGuide(
         if (age == null || age >= 10) Alerts.scanNow(ctx, guide = true)
     }
     val events by Repo.prefs.eventAlerts.collectAsState()
-    val eventKeys = remember(events) { events.map { it.key }.toSet() }
 
     fun nowOffsetPx() = with(density) { (xOf(nowSec(), winStart) - 40.dp).roundToPx().coerceAtLeast(0) }
     LaunchedEffect(Unit) { h.scrollTo(nowOffsetPx()) }
@@ -146,8 +146,7 @@ fun EpgGuide(
                     ch = ch,
                     client = client,
                     saved = if (saved == null) null else saved!![ch.epgChannelId?.lowercase()].orEmpty(),
-                    eventKey = { e -> eventKey(pid, ch.id, e.start) },
-                    eventKeys = eventKeys,
+                    isSaved = { e -> events.any { it.isShow(pid, e) } },
                     onToggleEvent = { e ->
                         val added = AlertAlarms.toggleEvent(ctx, pid, ch, e)
                         if (added) askNotifications()
@@ -217,8 +216,7 @@ private fun GuideRow(
     ch: LiveStream,
     client: XtreamClient,
     saved: List<EpgEntry>?,          // null = saved guide still loading
-    eventKey: (EpgEntry) -> String,
-    eventKeys: Set<String>,
+    isSaved: (EpgEntry) -> Boolean,
     onToggleEvent: (EpgEntry) -> Unit,
     fav: Boolean,
     cell: Modifier,
@@ -233,6 +231,8 @@ private fun GuideRow(
 ) {
     val hasEpg = !ch.epgChannelId.isNullOrBlank()
     val density = LocalDensity.current
+    // Sports channels without a guide have the game in their name
+    val event = remember(ch.name, now / 3600) { channelEvent(ch.name) }
     val epg by produceState(
         if (!hasEpg) emptyList() else saved?.takeIf { it.isNotEmpty() } ?: client.cachedGuide(ch.id),
         ch.id, saved,
@@ -247,6 +247,7 @@ private fun GuideRow(
         FocusCard(
             onClick = onPlay,
             onLongClick = onLong,
+            fav = true,
             modifier = cell.width(CHANNEL_WIDTH).fillMaxHeight().padding(2.dp),
             shape = RoundedCornerShape(6.dp),
         ) {
@@ -262,7 +263,7 @@ private fun GuideRow(
                         Spacer(Modifier.width(3.dp))
                     }
                     Text(
-                        ch.name, color = Color.White, fontSize = 11.sp, lineHeight = 12.sp,
+                        if (event != null && epg?.isEmpty() == true) event.label else ch.name, color = Color.White, fontSize = 11.sp, lineHeight = 12.sp,
                         maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                     )
                 }
@@ -287,7 +288,14 @@ private fun GuideRow(
         CompositionLocalProvider(LocalBringIntoViewSpec provides if (Tv.on) steady else LocalBringIntoViewSpec.current) {
         Box(Modifier.weight(1f).fillMaxHeight().horizontalScroll(h)) {
             Box(Modifier.width(totalWidth).fillMaxHeight()) {
-                val shown = epg?.filter { it.end > winStart && it.start < winEnd }
+                val guide = epg?.filter { it.end > winStart && it.start < winEnd }
+                val timed = event?.entry?.takeIf { it.end > winStart && it.start < winEnd - 1800 }
+                val fromName = guide != null && guide.isEmpty() && timed != null
+                val shown = if (fromName) listOf(timed!!) else guide
+                if (fromName) Box( // the rest of the bar still plays the channel
+                    Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF181818))
+                        .then(if (Tv.on) Modifier else Modifier.clickable(onClick = onPlay)),
+                )
                 when {
                     shown == null -> Box(
                         Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(6.dp))
@@ -303,7 +311,14 @@ private fun GuideRow(
                             .padding(horizontal = 10.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
-                        Text("No guide information", color = Pal.Muted, fontSize = 13.sp)
+                        // Stays in view as the guide scrolls
+                        Column(Modifier.offset { IntOffset(h.value, 0) }.widthIn(max = 460.dp)) {
+                            val game = event?.title.orEmpty()
+                            if (game.isNotEmpty()) {
+                                SlidingText(game, Color.White, 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text(event?.start?.let { fmtDate(it, "EEE MMM d") + " · " + fmtTime(it) } ?: "From the channel name", color = Pal.Muted, fontSize = 12.sp)
+                            } else Text(if (event != null) "Nothing scheduled" else "No guide information", color = Pal.Muted, fontSize = 13.sp)
+                        }
                     }
                     else -> shown.forEach { e ->
                         val s = maxOf(e.start, winStart)
@@ -318,7 +333,7 @@ private fun GuideRow(
                             Modifier
                                 // With a remote, going right from the channel starts at what's on now
                                 .then(if (Tv.on && e.end <= now) Modifier.focusProperties { canFocus = false } else Modifier)
-                                .remoteLongPress(if (e.start > now) ({ onToggleEvent(e) }) else onLong)
+                                .remoteLongPress(if (e.start > now) ({ onToggleEvent(e) }) else onLong, fav = true)
                                 .offset(x = xOf(s, winStart))
                                 .width(xOf(en, winStart) - xOf(s, winStart))
                                 .fillMaxHeight()
@@ -330,7 +345,7 @@ private fun GuideRow(
                         ) {
                             // Keep the title in view when the programme began off-screen to the left.
                             if (e.start > now && widthPx >= minLabelPx * 0.75f) {
-                                val on = eventKey(e) in eventKeys
+                                val on = isSaved(e)
                                 Icon(
                                     if (on) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                                     if (on) "Remove alert for ${e.title}" else "Alert me for ${e.title}",

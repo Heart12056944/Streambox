@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.streambox.app.data.AlertAlarms
 import com.streambox.app.rememberFocusMemory
+import com.streambox.app.remoteLongPress
 import com.streambox.app.tvFocus
 import com.streambox.app.data.Alerts
 import com.streambox.app.data.EpgEntry
@@ -130,6 +131,13 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
                 if (loading) Box(Modifier.fillMaxSize()) else MessageView(Icons.Filled.Search, "Nothing matches \"${r.query}\"",
                     if (hasGuide) null else "The programme guide is still downloading, so TV listings aren't included yet.")
             else -> LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 32.dp)) {
+                item(key = "alert") {
+                    TextButton(onClick = {
+                        val added = Repo.prefs.addTopic(com.streambox.app.data.Topic(label = r.query, query = r.query))
+                        if (added) { Alerts.scanNow(ctx); askNotifications() }
+                        Toast.makeText(ctx, if (added) "You'll get an alert whenever \"${r.query}\" is on, on any channel" else "Already on your alert list", Toast.LENGTH_LONG).show()
+                    }, modifier = Modifier.padding(start = 8.dp, top = 8.dp)) { Text("🔔  Alert me whenever \"${r.query}\" is on", color = Pal.Blue, fontSize = 15.sp) }
+                }
                 section("On TV", r.shows, open, { open = it }, { "${it.title}|${it.start}" }) { h ->
                     val on = h.start <= nowSec()
                     ResultRow(Modifier.tvFocus(mem, "t${h.title}|${h.start}"), h.channels[0].icon, Icons.Filled.Tv, false, h.title,
@@ -138,13 +146,13 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
                         subtitleColor = if (on) Pal.Blue else Pal.Muted) { if (on) watch(h.channels, 0) else detail = h }
                 }
                 section("Channels", r.channels, open, { open = it }, { it.id }) { ch ->
-                    ResultRow(Modifier.tvFocus(mem, "c${ch.id}"), ch.icon, Icons.Filled.Tv, false, ch.name, null) { watch(listOf(ch), 0) }
+                    ResultRow(Modifier.tvFocus(mem, "c${ch.id}").remoteLongPress({ toggleFav(ctx, pid, "live", ch.id, ch.name) }, fav = true), ch.icon, Icons.Filled.Tv, false, ch.name, null) { watch(listOf(ch), 0) }
                 }
                 section("Movies", r.movies, open, { open = it }, { it.id }) { m ->
-                    ResultRow(Modifier.tvFocus(mem, "m${m.id}"), m.icon, Icons.Filled.Movie, true, m.name, m.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onMovie(m.id) }
+                    ResultRow(Modifier.tvFocus(mem, "m${m.id}").remoteLongPress({ toggleFav(ctx, pid, "movie", m.id, m.name) }, fav = true), m.icon, Icons.Filled.Movie, true, m.name, m.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onMovie(m.id) }
                 }
                 section("Series", r.series, open, { open = it }, { it.id }) { s ->
-                    ResultRow(Modifier.tvFocus(mem, "s${s.id}"), s.cover, Icons.Filled.Movie, true, s.name, s.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onSeries(s.id) }
+                    ResultRow(Modifier.tvFocus(mem, "s${s.id}").remoteLongPress({ toggleFav(ctx, pid, "series", s.id, s.name) }, fav = true), s.cover, Icons.Filled.Movie, true, s.name, s.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onSeries(s.id) }
                 }
                 if (!hasGuide) item {
                     Text("The programme guide is still downloading, so TV listings aren't included yet.", color = Pal.Muted, fontSize = 13.sp,

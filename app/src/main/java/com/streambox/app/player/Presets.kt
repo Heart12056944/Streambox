@@ -77,7 +77,7 @@ fun PresetPanel(c: PlayerController, modifier: Modifier = Modifier) {
                 PresetButton(
                     number = i + 1,
                     preset = p,
-                    modifier = Modifier.tvFocus(mem, "$i", first = i == 0).remoteLongPress { editing = i },
+                    modifier = Modifier.tvFocus(mem, "$i", first = i == 0).remoteLongPress({ editing = i }),
                     active = p != null && current?.kind == "live" && current?.id == p.id,
                     onClick = { if (p != null) go(p) else editing = i },
                     onLongClick = { editing = i },

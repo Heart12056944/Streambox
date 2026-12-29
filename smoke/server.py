@@ -9,10 +9,10 @@ SHOWS=['NHL Hockey : Utah Mammoth at Vancouver Canucks','SC','2027 IIHF World Ju
 def prog(c): return [(half+i*1800, half+(i+1)*1800, SHOWS[(i+c)%4]) for i in range(-2,60)]
 def api(a,q):
     if a is None: return {'user_info':{'auth':1,'status':'Active','exp_date':str(now+9e6//1),'max_connections':'1','active_cons':'0'},'server_info':{'timezone':'UTC'}}
-    if a=='get_live_categories': return [{'category_id':'1','category_name':'Sports'}]
+    if a=='get_live_categories': return [{'category_id':'1','category_name':'Sports'},{'category_id':'4','category_name':'NHL Stanley Cup'}]
     if a=='get_vod_categories': return [{'category_id':'2','category_name':'Films'}]
     if a=='get_series_categories': return [{'category_id':'3','category_name':'Shows'}]
-    if a=='get_live_streams': return [{'num':i,'name':f'Hockey Channel {i}','stream_id':i,'stream_icon':'','epg_channel_id':f'ch{i}','category_id':'1','tv_archive':0,'added':'1'} for i in range(1,9)]
+    if a=='get_live_streams': return [{'num':i,'name':f'Hockey Channel {i}','stream_id':i,'stream_icon':'','epg_channel_id':f'ch{i}','category_id':'1','tv_archive':0,'added':'1'} for i in range(1,9)]+[{'num':20+k,'name':n,'stream_id':20+k,'stream_icon':'','epg_channel_id':None,'category_id':'4','tv_archive':0,'added':'1'} for k,n in enumerate(['NHL 01 : Columbus Blue Jackets @ Boston Bruins','NHL 02 : Dallas Stars @ Ottawa Senators @ '+time.strftime('%H:%M',time.gmtime(half+5400))+' UTC','NHL 03 : Utah Mammoth @ Vancouver Canucks','NHL 04 :'])]
     if a=='get_vod_streams': return [{'name':n,'stream_id':100+i,'stream_icon':'','category_id':'2','container_extension':'mp4','rating':'7.5','added':'1'} for i,n in enumerate(['Hockey Movie','Slow Movie','Wizard School 1','Wizard School 2'])]
     if a=='get_series': return [{'name':'Hockey Stories','series_id':50,'cover':'','category_id':'3','rating':'8','last_modified':'1'}]*2
     if a=='get_vod_info': return {'info':{'plot':'A film.','duration':'00:02:00'},'movie_data':{'container_extension':'mp4'}}

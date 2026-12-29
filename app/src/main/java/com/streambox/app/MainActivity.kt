@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
         com.streambox.app.player.CastManager.init(this)
         setContent {
             StreamboxTheme {
-                AppNav()
+                AppNav(searchKey.intValue)
                 sendTo.value?.let { SendToTvDialog(it) { sendTo.value = null } }
                 TvAlerts()
                 TvPairPrompt()
@@ -76,6 +76,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Counts presses of ☰, which opens search from anywhere in the app. */
+    private val searchKey = androidx.compose.runtime.mutableIntStateOf(0)
+
+    @android.annotation.SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (Tv.on && event.keyCode == android.view.KeyEvent.KEYCODE_MENU) {
+            if (event.action == android.view.KeyEvent.ACTION_DOWN && event.repeatCount == 0) searchKey.intValue++
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     companion object {
         const val EXTRA_PID = "alert_pid"
         const val EXTRA_STREAMS = "alert_streams"
@@ -87,9 +99,18 @@ private fun NavBackStackEntry.arg(name: String): String = arguments?.getString(n
 private fun enc(s: String) = Uri.encode(s)
 
 @Composable
-fun AppNav() {
+fun AppNav(searchKey: Int = 0) {
     val nav = rememberNavController()
     val start = remember { Repo.prefs.defaultProfile()?.let { "home/${it.id}" } ?: "profiles" }
+
+    val handled = remember { intArrayOf(searchKey) }
+    androidx.compose.runtime.LaunchedEffect(searchKey) {
+        if (searchKey == handled[0]) return@LaunchedEffect
+        handled[0] = searchKey
+        val route = nav.currentDestination?.route.orEmpty()
+        val pid = nav.currentBackStackEntry?.arg("pid")?.ifEmpty { null } ?: Repo.prefs.defaultProfile()?.id ?: Repo.prefs.profiles.value.firstOrNull()?.id
+        if (pid != null && !route.startsWith("search") && !route.startsWith("edit") && route != "pair") nav.navigate("search/$pid")
+    }
 
     fun goProfiles(nav: NavHostController) {
         if (nav.previousBackStackEntry?.destination?.route == "profiles") nav.popBackStack()
