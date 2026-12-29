@@ -245,7 +245,12 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
         s.player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, i != sound).build() }
     }
 
-    private fun updateWatching() { Watching.playing = screens.any { it.player?.isPlaying == true } }
+    private var mine = false // so closing doesn't speak for whatever started playing after this
+    private fun updateWatching() {
+        val on = screens.any { it.player?.isPlaying == true }
+        if (on || mine) Watching.playing = on
+        mine = on
+    }
 }
 
 @OptIn(UnstableApi::class)
