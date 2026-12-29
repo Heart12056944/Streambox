@@ -296,6 +296,15 @@ private fun GuideRow(
                     Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF181818))
                         .then(if (Tv.on) Modifier else Modifier.clickable(onClick = onPlay)),
                 )
+                if (fromName && timed!!.start > now) Box( // a later game is off to the right, so name it here too
+                    Modifier.width(xOf(maxOf(timed.start, winStart), winStart)).fillMaxHeight().padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    Column(Modifier.padding(start = with(density) { h.value.toDp() }).widthIn(max = 460.dp)) {
+                        Text(timed.title, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Starts at ${fmtTime(timed.start)}", color = Pal.Muted, fontSize = 12.sp, maxLines = 1)
+                    }
+                }
                 when {
                     shown == null -> Box(
                         Modifier.fillMaxSize().padding(2.dp).clip(RoundedCornerShape(6.dp))

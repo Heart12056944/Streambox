@@ -107,7 +107,7 @@ class SmokeTest {
         val pr = Repo.prefs.progressFor("t1", "movie", "100"); assertNotNull(pr); assertTrue("pos ${pr!!.pos}", pr.pos in 45_000..75_000); assertTrue(pr.dur in 115_000..125_000)
         see("Resume"); see("Start over"); shot("06_movie_resume")
         home(); see("Continue watching"); shot("07_home_continue"); tap("Hockey Movie")
-        see("Resumed at", 10000); shot("08_resumed"); d.pressBack(); until("stopped on Back", 5000) { !Watching.playing }
+        until("resumed") { var p = 0L; inst.runOnMainSync { p = (CastManager.listener as? PlayerController)?.position() ?: 0 }; p > 40_000 }; shot("08_resumed"); d.pressBack(); until("stopped on Back", 5000) { !Watching.playing }
     }
 
     @Test fun d_episodes_run_on() {
@@ -238,7 +238,7 @@ class SmokeTest {
     }
 
     @Test fun m_shows_not_channels() {
-        Repo.prefs.liveLayout = "guide"; home(); tap("LIVE TV"); tap("NHL Stanley Cup"); see("Columbus Blue Jackets @ Boston Bruins"); see("Dallas Stars @ Ottawa Senators"); see("Nothing scheduled"); shot("50_games_in_bar")
+        Repo.prefs.liveLayout = "guide"; home(); tap("LIVE TV"); tap("NHL Stanley Cup"); see("Columbus Blue Jackets @ Boston Bruins"); see("Dallas Stars @ Ottawa Senators"); see("Starts at"); see("Nothing scheduled"); shot("50_games_in_bar")
         home(); tap("LIVE TV"); tap("Sports"); desc("Search")!!.click(); type("office"); see("- The Office"); shot("51_search_by_show")
         val e = runBlocking { GuideCache.search(ctx, "t1", listOf("Office")) }.first { it.start > nowSec() }
         val chans = runBlocking { Repo.client("t1")!!.liveStreams() }; val here = chans.first { it.epgChannelId == e.channel }; val entry = EpgEntry(e.title, "", e.start, e.end)
