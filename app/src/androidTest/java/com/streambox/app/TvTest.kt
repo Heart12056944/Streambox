@@ -130,7 +130,7 @@ class TvTest {
     @Test fun c_browse_live() {
         Repo.prefs.liveLayout = "list"
         home(); expectFocus("LIVE TV"); key(OK); see("Sports"); ok("Sports"); expectFocus("Hockey Channel 1")
-        go("Hockey Channel 3"); shot("t06_list"); hold(OK); see("Your categories"); shot("t06b_menu"); ok("Add to favourites"); until("favourite added", 4000) { "3" in Repo.prefs.favorites("t1", "live") }
+        go("Hockey Channel 3"); shot("t06_list"); hold(OK); see("Your categories"); shot("t06b_menu"); ok("Add to favourites"); until("favourite added", 4000) { "3" in Repo.prefs.favorites("t1", "live") }; gone("Your categories"); Thread.sleep(1500)
         assertNull("holding didn't also play", CastManager.listener)
         key(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE); until("play/pause removes it", 4000) { "3" !in Repo.prefs.favorites("t1", "live") }
         key(OK); until("playing") { Watching.playing }; key(BACK); expectFocus("Hockey Channel 3"); shot("t07_back_on_channel")

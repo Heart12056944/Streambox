@@ -6,9 +6,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import okhttp3.Request
 import java.io.IOException
 
@@ -31,12 +28,12 @@ object Updates {
 
     /** Returns the newest build number. Throws when GitHub can't be reached. */
     suspend fun check(ctx: Context): Int = withContext(Dispatchers.IO) {
-        val req = Request.Builder().url("https://api.github.com/repos/$REPO/releases/latest")
-            .header("Accept", "application/vnd.github+json").header("User-Agent", USER_AGENT).build()
-        Repo.http.newCall(req).execute().use { resp ->
-            if (!resp.isSuccessful) throw IOException("GitHub returned HTTP ${resp.code}")
-            val root = Json.parseToJsonElement(resp.body?.string().orEmpty()) as? JsonObject
-            val latest = buildNumber((root?.get("tag_name") as? JsonPrimitive)?.content)
+        // The web address of the newest release ends in its name. GitHub's API would say too, but it
+        // turns away busy networks after 60 questions an hour.
+        val req = Request.Builder().url("https://github.com/$REPO/releases/latest").head().header("User-Agent", USER_AGENT).build()
+        Repo.http.newBuilder().followRedirects(false).build().newCall(req).execute().use { resp ->
+            val to = resp.header("Location") ?: throw IOException("GitHub returned HTTP ${resp.code}")
+            val latest = buildNumber(to.substringAfterLast('/'))
                 ?: throw IOException("GitHub's reply didn't name a build")
             Repo.prefs.lastUpdateCheck = System.currentTimeMillis()
             Repo.prefs.latestBuild = latest

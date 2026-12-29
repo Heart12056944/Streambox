@@ -89,7 +89,9 @@ object Recordings {
     }
 
     internal fun finish(id: String, why: String? = null) {
-        val size = Repo.prefs.recording(id)?.let { File(it.path).length() } ?: return
+        val file = File((Repo.prefs.recording(id) ?: return).path)
+        val size = file.length().let { it - it % 188 } // stopping can leave half a packet at the end
+        if (size > 0) runCatching { RandomAccessFile(file, "rw").use { it.setLength(size) } }
         Repo.prefs.updateRecording(id) {
             if (size > 50_000) it.copy(status = "done", bytes = size, error = why)
             else it.copy(status = "failed", bytes = 0, error = why ?: it.error ?: "Nothing came through on that channel")
