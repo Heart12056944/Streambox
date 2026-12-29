@@ -163,7 +163,9 @@ class TvTest {
         key(KeyEvent.KEYCODE_MENU); see("Presets"); Thread.sleep(500); shot("t19_presets"); key(OK); see("Preset 1"); ok("Set to Hockey Channel 2")
         until("preset saved", 4000) { Repo.prefs.presets("t1")[0]?.id == "2" }
         Repo.prefs.setPreset("t1", 1, Preset("5", "Hockey Channel 5")); key(BACK); gone("Presets"); key(KeyEvent.KEYCODE_MENU); see("Presets")
-        go("2 · Hockey Channel 5"); key(OK); until("switched", 5000) { c.current?.id == "5" }; hold(OK); see("Clear this preset"); shot("t20_preset_edit"); ok("Clear this preset")
+        Thread.sleep(1200); fun foc() = d.findObjects(By.focused(true)).map { it.visibleBounds }
+        println("PRESETS before ${foc()}"); key(RIGHT); Thread.sleep(600); println("PRESETS after right ${foc()}"); shot("t19b_presets_right")
+        key(OK); until("switched", 5000) { c.current?.id == "5" }; hold(OK); see("Clear this preset"); shot("t20_preset_edit"); ok("Clear this preset")
         until("cleared", 4000) { Repo.prefs.presets("t1")[1] == null }
         key(BACK); gone("Presets"); key(BACK); until("left", 5000) { CastManager.listener == null }; expectFocus("Hockey Channel 2")
     }
