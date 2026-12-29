@@ -293,7 +293,9 @@ class SmokeTest {
         println("ADB connected=${adb != null}")
         adb?.use {
             assertEquals("hello", it.run("shell:echo hello"))
-            val apk = File(ctx.packageManager.getApplicationInfo("com.android.htmlviewer", 0).sourceDir); var p = 0f
+            // Any small built-in app will do: putting the same version back changes nothing
+            val apk = it.run("shell:pm list packages -s -f").lines().filter { l -> "/app/" in l && "priv-app" !in l && ".shell" !in l }
+                .map { l -> File(l.removePrefix("package:").substringBeforeLast('=')) }.filter { f -> f.canRead() && f.length() in 10_000..5_000_000 }.minBy { f -> f.length() }; var p = 0f; println("ADB using $apk")
             it.install(apk) { x -> p = x }; assertEquals(1f, p); println("ADB installed ${apk.length()} bytes")
             val junk = File(ctx.cacheDir, "junk.apk").apply { writeBytes(ByteArray(100_000)) }; try { it.install(junk) { }; fail("junk installed") } catch (e: java.io.IOException) { println("ADB junk: ${e.message}") }
         }

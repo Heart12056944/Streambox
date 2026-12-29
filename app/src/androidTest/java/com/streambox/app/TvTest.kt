@@ -63,7 +63,7 @@ class TvTest {
     fun expectFocus(t: String, ms: Long = 8000) = until("focus on $t (is ${focus()})", ms) { on(t) }
     /** Walks there with the arrow keys, as a person would, or fails if the remote can't reach it. */
     fun go(t: String, max: Int = 30) {
-        for (i in 0..18) { if (d.wait(Until.hasObject(By.textContains(t)), if (i == 0) 5000L else 200L) || find(t) != null) break; key(DOWN) } // further down the page
+        for (i in 0..18) { if (find(t) != null) break; if (d.wait(Until.hasObject(By.textContains(t)), if (i == 0) 5000L else 200L) || find(t) != null) break; key(DOWN) } // further down the page
         until("$t on screen", 3000) { find(t) != null }
         var last: Rect? = null; var stuck = 0
         repeat(max) {

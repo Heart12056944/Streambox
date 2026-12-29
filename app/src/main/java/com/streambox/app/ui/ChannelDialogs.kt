@@ -115,18 +115,18 @@ fun RecordDialog(pid: String, streamId: String, channel: String, icon: String?, 
 
     MenuDialog("Record ${e?.title ?: channel}", onDismiss) {
         if (later) Text("${fmtDate(e!!.start, "EEE MMM d")} at ${fmtTime(e.start)} on $channel", color = Pal.Blue, fontSize = 14.sp)
+        val free = remember { ((ctx.getExternalFilesDir(null) ?: ctx.filesDir).usableSpace / 1e9) }
+        Text(
+            "Expect roughly 2 to 4 GB an hour in HD. This device has ${"%.0f".format(free)} GB free." +
+                (if (limit == 1) " Your provider allows 1 connection at a time, so you can't watch another channel while it records." else "") +
+                if (later) " Keep this device switched on and connected." else "",
+            color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+        )
         if (e != null) {
             MenuLine("Until it ends (${fmtTime(e.end)})", first = true) { go(e.end + 60) }
             MenuLine("30 minutes extra, in case it runs over") { go(e.end + 1800) }
             MenuLine("1 hour extra") { go(e.end + 3600) }
         }
         if (!later) listOf(1, 2, 3).forEach { h -> MenuLine(if (h == 1) "For 1 hour" else "For $h hours", first = e == null && h == 1) { go(nowSec() + h * 3600L) } }
-        val free = remember { ((ctx.getExternalFilesDir(null) ?: ctx.filesDir).usableSpace / 1e9) }
-        Text(
-            "Expect roughly 2 to 4 GB an hour in HD. This device has ${"%.0f".format(free)} GB free." +
-                (if (limit == 1) " Your provider allows 1 connection at a time, so you can't watch another channel while it records." else "") +
-                if (later) " Keep this device switched on and connected." else "",
-            color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp),
-        )
     }
 }
