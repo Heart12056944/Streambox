@@ -6,7 +6,10 @@ import android.content.res.Configuration
 import android.os.Build
 import android.view.KeyEvent
 import androidx.compose.foundation.IndicationNodeFactory
+import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.FocusInteraction
@@ -105,6 +108,14 @@ fun Modifier.tvFocus(memory: FocusMemory, key: String, first: Boolean = false): 
         }
     }
     return this.focusRequester(requester).onFocusChanged { if (it.hasFocus) { memory.key = key; memory.pending = false } }
+}
+
+/** Yellow outline for solid buttons, whose built-in highlight is easy to miss from the couch. */
+@Composable
+fun Modifier.tvRing(shape: Shape = CircleShape): Modifier {
+    if (!Tv.on) return this
+    var focused by remember { mutableStateOf(false) }
+    return this.onFocusChanged { focused = it.hasFocus }.then(if (focused) Modifier.border(3.dp, Ring, shape) else Modifier)
 }
 
 /** Text on a TV has to be able to take focus, or the remote can't scroll down to it. */

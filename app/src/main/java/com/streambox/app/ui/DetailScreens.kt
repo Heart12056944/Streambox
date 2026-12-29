@@ -34,6 +34,7 @@ import coil.compose.AsyncImage
 import com.streambox.app.Tv
 import com.streambox.app.rememberFocusMemory
 import com.streambox.app.tvFocus
+import com.streambox.app.tvRing
 import com.streambox.app.tvReadable
 import com.streambox.app.data.Downloads
 import com.streambox.app.data.Episode
@@ -139,7 +140,7 @@ fun MovieDetailScreen(pid: String, id: String, onBack: () -> Unit) {
                     onClick = { start() },
                     colors = ButtonDefaults.buttonColors(containerColor = Pal.Red),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f).height(54.dp).tvFocus(rememberFocusMemory(), "play", first = true),
+                    modifier = Modifier.weight(1f).height(54.dp).tvRing(RoundedCornerShape(12.dp)).tvFocus(rememberFocusMemory(), "play", first = true),
                 ) {
                     Icon(Icons.Filled.PlayArrow, null)
                     Spacer(Modifier.width(8.dp))

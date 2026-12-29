@@ -63,7 +63,8 @@ class TvTest {
     fun expectFocus(t: String, ms: Long = 8000) = until("focus on $t (is ${focus()})", ms) { on(t) }
     /** Walks there with the arrow keys, as a person would, or fails if the remote can't reach it. */
     fun go(t: String, max: Int = 30) {
-        until("$t on screen", 15000) { find(t) != null }
+        for (i in 0..18) { if (d.wait(Until.hasObject(By.textContains(t)), if (i == 0) 5000L else 200L) || find(t) != null) break; key(DOWN) } // further down the page
+        until("$t on screen", 3000) { find(t) != null }
         var last: Rect? = null; var stuck = 0
         repeat(max) {
             if (on(t)) return
@@ -81,6 +82,7 @@ class TvTest {
     fun open(vararg route: String) = route.forEach { ok(it) }
     fun home() {
         if (Repo.prefs.profiles.value.none { it.id == "t1" }) Repo.prefs.upsert(p)
+        if (Repo.prefs.defaultProfile()?.id != "t1") Repo.prefs.upsert(p.copy(isDefault = true)).also { Repo.prefs.profiles.value.filter { it.id != "t1" }.forEach { o -> Repo.prefs.upsert(o.copy(isDefault = false)) } }
         ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
         see("LIVE TV", 25000)
     }
@@ -137,7 +139,7 @@ class TvTest {
     @Test fun d_guide() {
         Repo.prefs.liveLayout = "guide"
         home(); open("LIVE TV", "Sports"); expectFocus("Hockey Channel 1"); see("The Office", 25000); shot("t08_guide")
-        key(RIGHT); key(DOWN, 2); shot("t09_guide_moved"); key(RIGHT, 3); Thread.sleep(500); shot("t10_guide_later")
+        key(RIGHT); shot("t09_guide_now"); key(DOWN, 2); shot("t09_guide_moved"); key(RIGHT, 3); Thread.sleep(500); shot("t10_guide_later")
         hold(OK); until("alert saved from the guide", 4000) { Repo.prefs.eventAlerts.value.isNotEmpty() }
         key(OK); Thread.sleep(800); shot("t11_guide_detail"); key(BACK); key(LEFT, 6); shot("t12_guide_back_left")
         Repo.prefs.eventAlerts.value.forEach { e -> AlertAlarms.toggleEvent(ctx, "t1", stream(e.channels[0].streamId, "x"), EpgEntry(e.title, "", e.start, e.end)) }
@@ -151,7 +153,7 @@ class TvTest {
         until("playing 1") { Watching.playing }; key(DOWN); until("playing 2") { Watching.playing }
         until("banner hides", 12000) { !c.overlay }
         key(OK); assertTrue(c.inControls); expectFocus("Pause"); shot("t14_controls"); key(OK); until("paused", 4000) { !c.isPlaying }; key(OK); until("on again") { c.isPlaying }
-        ok("Programme guide"); see("ON NOW"); shot("t15_dialog_guide"); key(DOWN, 4); shot("t16_dialog_scrolled"); key(BACK); gone("ON NOW")
+        ok("Programme guide"); see("ON NOW"); shot("t15_dialog_guide"); key(DOWN, 5); shot("t16_dialog_scrolled"); key(BACK); gone("ON NOW")
         assertTrue("still in the player", CastManager.listener === c)
         ok("Add to favourites"); until("favourite", 4000) { "2" in Repo.prefs.favorites("t1", "live") }; key(OK)
         ok("Sleep timer"); see("30 minutes"); shot("t17_sleep"); ok("30 minutes"); assertNotNull(c.sleepAt); c.cancelSleep()
@@ -166,8 +168,8 @@ class TvTest {
     }
 
     @Test fun f_search_and_movie() {
-        home(); ok("Search everything"); type("hockey"); see("Channels", 20000); shot("t21_search"); key(BACK); Thread.sleep(500)
-        if (d.findObject(By.textContains("LIVE TV")) != null) { ok("Search everything"); type("hockey"); see("Channels", 20000) }
+        home(); ok("Search everything"); type("hockey"); see("On TV", 20000); shot("t21_search"); key(BACK); Thread.sleep(500)
+        if (d.findObject(By.textContains("LIVE TV")) != null) { ok("Search everything"); type("hockey"); see("On TV", 20000); key(KeyEvent.KEYCODE_ENTER) }
         ok("Hockey Movie"); see("A film."); shot("t22_movie"); expectFocus("Play"); key(OK)
         until("streaming") { Watching.playing }; val c = ctl()
         until("hidden", 12000) { !c.overlay }

@@ -17,7 +17,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -80,6 +80,7 @@ import com.streambox.app.data.EpgEntry
 import com.streambox.app.rememberFocusMemory
 import com.streambox.app.tvFocus
 import com.streambox.app.tvReadable
+import com.streambox.app.tvRing
 import com.streambox.app.data.ProgressItem
 import com.streambox.app.data.RecentItem
 import com.streambox.app.data.Repo
@@ -608,7 +609,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                 Text(err, color = Pal.Muted, fontSize = 15.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { c.playCurrent() }, modifier = Modifier.tvFocus(rememberFocusMemory(), "retry", first = true), colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) { Text("Retry") }
+                    Button(onClick = { c.playCurrent() }, modifier = Modifier.tvRing().tvFocus(rememberFocusMemory(), "retry", first = true), colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) { Text("Retry") }
                     if (c.isLive && c.items.size > 1) TextButton(onClick = { c.step(1) }) { Text("Next channel", color = Color.White) }
                 }
             }
@@ -636,7 +637,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
 
                     Row(Modifier.align(Alignment.TopEnd).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (CastManager.available && !c.isLocal) {
-                        IconButton(onClick = { showCast = true }, modifier = Modifier.size(60.dp)) {
+                        IconButton(onClick = { showCast = true }, modifier = Modifier.tvRing().size(60.dp)) {
                             Icon(
                                 if (c.casting) Icons.Filled.CastConnected else Icons.Filled.Cast,
                                 if (c.casting) "Casting to ${CastManager.connectedName}" else "Cast to a TV",
@@ -646,7 +647,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                     }
                     if (!c.casting) {
                         val timerOn = c.sleepAt != null || c.stopAfterCurrent
-                        IconButton(onClick = { showSleep = true }, modifier = Modifier.size(60.dp)) {
+                        IconButton(onClick = { showSleep = true }, modifier = Modifier.tvRing().size(60.dp)) {
                             Icon(Icons.Filled.Bedtime, if (timerOn) "Sleep timer is on" else "Sleep timer",
                                 tint = if (timerOn) Pal.Yellow else Color.White, modifier = Modifier.size(32.dp))
                         }
@@ -655,7 +656,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                         val fav = item.id in favs
                         IconButton(
                             onClick = { Repo.prefs.toggleFavorite(c.pid, favType, item.id); c.poke++ },
-                            modifier = Modifier.size(60.dp),
+                            modifier = Modifier.tvRing().size(60.dp),
                         ) {
                             Icon(
                                 if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
@@ -769,7 +770,7 @@ private fun CircleButton(icon: ImageVector, desc: String, modifier: Modifier = M
 
 @Composable
 private fun BarButton(icon: ImageVector, desc: String, big: Boolean = false, tint: Color = Color.White, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = modifier.size(52.dp)) {
+    IconButton(onClick = onClick, modifier = modifier.tvRing().size(52.dp)) {
         Icon(icon, desc, tint = tint, modifier = Modifier.size(if (big) 36.dp else 28.dp))
     }
 }
@@ -890,15 +891,16 @@ private fun TrackOption(label: String, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun GuideDialog(channel: String, epg: List<EpgEntry>, onDismiss: () -> Unit) {
     val now = nowSec()
+    val mem = rememberFocusMemory()
     AlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
         title = { Text(channel, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {
             LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                items(epg.filter { it.end > now }) { e ->
+                itemsIndexed(epg.filter { it.end > now }) { i, e ->
                     val onNow = e.start <= now
-                    Column(Modifier.tvReadable().padding(8.dp)) {
+                    Column(Modifier.tvFocus(mem, "$i", first = i == 0).tvReadable().fillMaxWidth().padding(8.dp)) {
                         Text(
                             "${fmtTime(e.start)} – ${fmtTime(e.end)}${if (onNow) "  ·  ON NOW" else ""}",
                             color = if (onNow) Pal.Blue else Pal.Muted, fontSize = 13.sp,

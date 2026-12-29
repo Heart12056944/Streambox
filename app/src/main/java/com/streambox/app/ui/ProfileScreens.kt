@@ -36,6 +36,7 @@ import com.streambox.app.data.Profile
 import com.streambox.app.rememberFocusMemory
 import com.streambox.app.remoteTextField
 import com.streambox.app.tvFocus
+import com.streambox.app.tvRing
 import com.streambox.app.data.Repo
 import com.streambox.app.data.XtreamClient
 import com.streambox.app.data.normalizeServer
@@ -124,10 +125,10 @@ fun ProfilesScreen(onOpen: (Profile) -> Unit, onEdit: (String?) -> Unit, onPair:
 @Composable
 private fun TvProfileButtons(mem: FocusMemory, first: Boolean, onPair: () -> Unit, onType: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-        Button(onClick = onPair, modifier = Modifier.tvFocus(mem, "pair", first), colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) {
+        Button(onClick = onPair, modifier = Modifier.tvRing().tvFocus(mem, "pair", first), colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) {
             Text("Set up from your phone", fontSize = 17.sp)
         }
-        OutlinedButton(onClick = onType) { Text("Type it in with the remote", color = Color.White, fontSize = 17.sp) }
+        OutlinedButton(onClick = onType, modifier = Modifier.tvRing()) { Text("Type it in with the remote", color = Color.White, fontSize = 17.sp) }
     }
 }
 

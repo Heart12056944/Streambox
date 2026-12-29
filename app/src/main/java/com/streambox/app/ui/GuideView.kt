@@ -34,6 +34,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -315,6 +316,8 @@ private fun GuideRow(
                         val focused by touch.collectIsFocusedAsState()
                         Box(
                             Modifier
+                                // With a remote, going right from the channel starts at what's on now
+                                .then(if (Tv.on && e.end <= now) Modifier.focusProperties { canFocus = false } else Modifier)
                                 .remoteLongPress(if (e.start > now) ({ onToggleEvent(e) }) else onLong)
                                 .offset(x = xOf(s, winStart))
                                 .width(xOf(en, winStart) - xOf(s, winStart))

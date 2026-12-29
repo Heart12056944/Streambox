@@ -48,6 +48,7 @@ import com.streambox.app.remoteLongPress
 import com.streambox.app.remoteTextField
 import com.streambox.app.rememberFocusMemory
 import com.streambox.app.tvFocus
+import com.streambox.app.tvRing
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.coroutines.cancellation.CancellationException
@@ -86,7 +87,7 @@ fun StreamboxTheme(content: @Composable () -> Unit) {
         // highlight on buttons.
         if (Tv.on) CompositionLocalProvider(
             LocalIndication provides TvFocusRing,
-            LocalRippleConfiguration provides RippleConfiguration(Color.White, RippleAlpha(0.4f, 0.45f, 0.3f, 0.5f)),
+            LocalRippleConfiguration provides RippleConfiguration(Color.White, RippleAlpha(0.3f, 0.28f, 0.2f, 0.4f)),
             content = content,
         ) else content()
     }
@@ -161,7 +162,7 @@ fun MessageView(
         }
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(20.dp))
-            Button(onClick = onAction, modifier = Modifier.tvFocus(rememberFocusMemory(), "action", first = true), colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) {
+            Button(onClick = onAction, modifier = Modifier.tvRing().tvFocus(rememberFocusMemory(), "action", first = true), colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) {
                 Text(actionLabel)
             }
         }
