@@ -208,6 +208,32 @@ class SmokeTest {
         d.pressBack(); until("stopped", 5000) { !Watching.playing && MultiActivity.active == null }
     }
 
+    @Test fun k_multiscreen_programs() {
+        // The oldest place, trading places, and shows that start or are over
+        val a = Preset("1", "A"); val b2 = Preset("2", "B"); var s = MultiSetup().put(0, a, null, 1).put(1, b2, null, 2)
+        assertEquals(2, s.free()); s = s.put(2, Preset("3", "C"), null, 3).put(3, Preset("4", "D"), null, 4); assertEquals(0, s.free()); s = s.put(0, Preset("5", "E"), null, 5); assertEquals(1, s.free())
+        assertEquals(listOf("3", "2", "5", "4"), s.put(2, Preset("5", "E"), null, 6).channels.map { it!!.id })
+        val w = s.put(1, a, NextShow(a, "Game", 100, 200), 7); assertEquals("2", w.channels[1]!!.id); assertEquals(w, w.due(99)); assertEquals("1", w.due(100).channels[1]!!.id); w.due(300).let { assertEquals("2", it.channels[1]!!.id); assertNull(it.next[1]) }
+        assertEquals(1, MultiSetup().put(0, a, NextShow(a, "Game", 100, 200), 1).free())
+        Repo.prefs.saveMulti("t1", MultiSetup()); Repo.prefs.setMultiCategory("t1", "1"); Repo.prefs.liveLayout = "guide"
+        home(); tap("LIVE TV"); tap("Multiscreen"); see("Tick 2 to 4 channels"); tapExact("Programs"); see("Type a team"); type("world juniors"); see("On now"); shot("60_programs")
+        val rows = d.findObjects(By.textContains("World Junior")); assertTrue("several channels", rows.size > 1); rows[0].click(); Thread.sleep(300); d.findObjects(By.textContains("World Junior"))[1].click(); tapExact("Watch 2")
+        until("open") { MultiActivity.active?.screens?.count { it.used } == 2 }; val c = MultiActivity.active!!
+        fun playing(): Int { var r = 0; inst.runOnMainSync { r = c.screens.count { it.player?.isPlaying == true } }; return r }
+        until("playing") { playing() >= 1 }; Thread.sleep(500)
+        repeat(4) { if (d.findObject(By.text("Guide")) == null) { d.click(d.displayWidth / 2, d.displayHeight / 4); Thread.sleep(500); if (d.findObject(By.text("Close")) != null) d.pressBack(); Thread.sleep(300) } }
+        tapExact("Guide"); see("Choosing for place"); see("Hockey Channel 1"); Thread.sleep(1000); shot("61_multi_guide")
+        desc("Hockey Channel 6", 3000)?.click(); Thread.sleep(500)
+        val at = if (d.findObject(By.textContains("place 1")) != null) 0 else 1
+        tapExact("Hockey Channel 1"); until("replaced", 6000) { c.screens[at].channel?.id == "1" }; see("Choosing for place"); until("still playing") { playing() >= 1 }
+        // Hold a program down for its menu
+        d.findObjects(By.textContains("The Office")).first { it.visibleBounds.height() > 5 }.longClick(); tap("Add to multiscreen"); see("Where should it go?"); shot("62_where"); (desc("Place 3") ?: fail2("place 3")).click()
+        until("three", 6000) { c.screens.size == 3 && c.screens[2].used }; Thread.sleep(600); shot("63_three")
+        d.pressBack(); gone("Choosing for place"); assertNotNull(MultiActivity.active); d.pressBack(); until("stopped", 6000) { MultiActivity.active == null }
+        tap("Sports"); see("Jump to now"); d.findObjects(By.textContains("The Office")).first { it.visibleBounds.height() > 5 }.longClick(); tap("Add to multiscreen"); see("Where should it go?"); d.pressBack(); Repo.prefs.liveLayout = "list"
+    }
+    fun gone(t: String, ms: Long = 8000) = until("\"$t\" gone", ms) { d.findObject(By.textContains(t)) == null }
+
     /** A pretend TV with Streambox on it, to test the phone's side. */
     @Test fun l_play_on_tv() {
         val asks = java.util.Collections.synchronizedList(ArrayList<PlayAsk>()); val did = java.util.Collections.synchronizedList(ArrayList<String>())

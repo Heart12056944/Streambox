@@ -47,12 +47,17 @@ import com.streambox.app.data.fmtTime
 import com.streambox.app.data.nowSec
 import com.streambox.app.player.PlayItem
 import com.streambox.app.player.play
+import com.streambox.app.player.entry
+import com.streambox.app.player.rememberMultiAdd
+import com.streambox.app.multiKeys
+import com.streambox.app.Tv
+import androidx.compose.foundation.combinedClickable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /** One channel with something matching, on now or later. */
-private class ShowHit(val title: String, val start: Long, val end: Long, val channel: LiveStream, val timed: Boolean = true)
+class ShowHit(val title: String, val start: Long, val end: Long, val channel: LiveStream, val timed: Boolean = true)
 
 private class Results(
     val query: String,
@@ -70,6 +75,20 @@ fun <T> searchByName(list: List<T>, words: List<String>, name: (T) -> String): L
         .sortedBy { i -> val n = name(i); if (n.startsWith(whole, true)) 0 else if (n.contains(whole, true)) 1 else 2 }
 }
 
+/** Every channel with something matching [query], on now or later, soonest first. */
+suspend fun findShows(ctx: android.content.Context, pid: String, live: List<LiveStream>, query: String): List<ShowHit> = withContext(Dispatchers.Default) {
+    val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    val byEpg = live.filter { !it.epgChannelId.isNullOrBlank() }.groupBy { it.epgChannelId!!.lowercase() }
+    val typed = titleWords(query)
+    val listed = GuideCache.search(ctx, pid, words).flatMap { h -> byEpg[h.channel].orEmpty().map { ShowHit(h.title, h.start, h.end, it) } }
+    // Games written in a channel's name, for channels with no guide
+    val named = live.mapNotNull { ch ->
+        val e = channelEvent(ch.name)?.takeIf { titleHas(it.title, typed, typing = true) } ?: return@mapNotNull null
+        ShowHit(e.title, e.start ?: Long.MAX_VALUE, (e.start ?: 0) + 3 * 3600, ch, e.start != null)
+    }
+    (listed + named).distinctBy { it.channel.id to it.start }.sortedBy { it.start }.take(500)
+}
+
 private const val SHORT = 3
 private const val LONG = 200
 
@@ -83,6 +102,7 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
     val listState = rememberLazyListState()
     var detail by remember { mutableStateOf<ShowHit?>(null) }
     var record by remember { mutableStateOf<ShowHit?>(null) }
+    val add = rememberMultiAdd(pid)
     val guideNow by Alerts.progress.collectAsState()
     val lastScan by Repo.prefs.scanStatus.collectAsState()
     val noGuide = guideNow?.let { "$it. TV listings appear here when it's done." }
@@ -105,16 +125,7 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
         if (query.trim().length < 2) { value = null; return@produceState }
         delay(250) // wait for a pause in typing
         value = withContext(Dispatchers.Default) {
-            val byEpg = live.orEmpty().filter { !it.epgChannelId.isNullOrBlank() }.groupBy { it.epgChannelId!!.lowercase() }
-            val typed = titleWords(query)
-            // Every channel gets its own line, soonest first
-            val listed = GuideCache.search(ctx, pid, words).flatMap { h -> byEpg[h.channel].orEmpty().map { ShowHit(h.title, h.start, h.end, it) } }
-            // Games written in a channel's name, for channels with no guide
-            val named = live.orEmpty().mapNotNull { ch ->
-                val e = channelEvent(ch.name)?.takeIf { titleHas(it.title, typed, typing = true) } ?: return@mapNotNull null
-                ShowHit(e.title, e.start ?: Long.MAX_VALUE, (e.start ?: 0) + 3 * 3600, ch, e.start != null)
-            }
-            val shows = (listed + named).distinctBy { it.channel.id to it.start }.sortedBy { it.start }.take(500)
+            val shows = findShows(ctx, pid, live.orEmpty(), query)
             Results(
                 query.trim(),
                 searchByName(live.orEmpty(), words) { it.name }.take(LONG),
@@ -157,13 +168,13 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
                 }
                 section("On TV", r.shows, open, { open = it }, { "${it.channel.id}|${it.start}" }, short = 12) { h ->
                     val on = h.timed && h.start <= nowSec()
-                    ResultRow(Modifier.tvFocus(mem, "t${h.channel.id}|${h.start}").remoteLongPress({ alertFor(r.query) }, onFav = { alertFor(r.query) }),
+                    ResultRow(Modifier.tvFocus(mem, "t${h.channel.id}|${h.start}").multiKeys { quick -> add(h.channel, h.entry(), quick) }.remoteLongPress({ alertFor(r.query) }, onFav = { alertFor(r.query) }),
                         h.channel.icon, Icons.Filled.Tv, false, h.title,
                         (if (!h.timed) "" else (if (on) "On now" else whenLabel(h.start)) + " · ") + h.channel.name,
-                        subtitleColor = if (on) Pal.Blue else Pal.Muted) { if (on || !h.timed) watch(listOf(h.channel), 0) else detail = h }
+                        subtitleColor = if (on) Pal.Blue else Pal.Muted, onLong = { add(h.channel, h.entry(), false) }) { if (on || !h.timed) watch(listOf(h.channel), 0) else detail = h }
                 }
                 section("Channels", r.channels, open, { open = it }, { it.id }) { ch ->
-                    ResultRow(Modifier.tvFocus(mem, "c${ch.id}").remoteLongPress({ toggleFav(ctx, pid, "live", ch.id, ch.name) }, onFav = { toggleFav(ctx, pid, "live", ch.id, ch.name) }), ch.icon, Icons.Filled.Tv, false, ch.name, null) { watch(listOf(ch), 0) }
+                    ResultRow(Modifier.tvFocus(mem, "c${ch.id}").multiKeys { quick -> add(ch, null, quick) }.remoteLongPress({ toggleFav(ctx, pid, "live", ch.id, ch.name) }, onFav = { toggleFav(ctx, pid, "live", ch.id, ch.name) }), ch.icon, Icons.Filled.Tv, false, ch.name, null, onLong = { add(ch, null, false) }) { watch(listOf(ch), 0) }
                 }
                 section("Movies", r.movies, open, { open = it }, { it.id }) { m ->
                     ResultRow(Modifier.tvFocus(mem, "m${m.id}").remoteLongPress({ toggleFav(ctx, pid, "movie", m.id, m.name) }, onFav = { toggleFav(ctx, pid, "movie", m.id, m.name) }), m.icon, Icons.Filled.Movie, true, m.name, m.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onMovie(m.id) }
@@ -190,6 +201,7 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
                 Column {
                     Text("${whenLabel(h.start)} – ${fmtTime(h.end)}\n${ch.name}", color = Pal.Blue, fontSize = 14.sp)
                     RecordButton { detail = null; record = h }
+                    TextButton(onClick = { detail = null; add(ch, h.entry(), false) }, contentPadding = PaddingValues(vertical = 8.dp)) { Text("Add to multiscreen", color = Color.White, fontSize = 16.sp) }
                 }
             },
             confirmButton = {
@@ -210,7 +222,7 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
     }
 }
 
-private fun whenLabel(start: Long) = "${fmtDate(start, "EEE")} ${fmtTime(start)}"
+fun whenLabel(start: Long) = "${fmtDate(start, "EEE")} ${fmtTime(start)}"
 
 private fun <T> LazyListScope.section(
     name: String, list: List<T>, open: String, setOpen: (String) -> Unit, key: (T) -> String, short: Int = SHORT, row: @Composable (T) -> Unit,
@@ -228,13 +240,14 @@ private fun <T> LazyListScope.section(
     items(if (all) list else list.take(short), key = { "$name|${key(it)}" }) { row(it) }
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ResultRow(
     modifier: Modifier, image: String?, fallback: ImageVector, poster: Boolean, title: String, subtitle: String?,
-    subtitleColor: Color = Pal.Muted, onClick: () -> Unit,
+    subtitleColor: Color = Pal.Muted, onLong: (() -> Unit)? = null, onClick: () -> Unit,
 ) {
     Row(
-        modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 7.dp),
+        modifier.fillMaxWidth().combinedClickable(onLongClick = if (Tv.on) null else onLong, onClick = onClick).padding(horizontal = 20.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         NetImage(

@@ -59,6 +59,8 @@ import com.streambox.app.data.XtreamClient
 import com.streambox.app.data.fmtTime
 import com.streambox.app.data.nowSec
 import com.streambox.app.player.MultiActivity
+import com.streambox.app.data.EpgEntry
+import com.streambox.app.multiKeys
 import com.streambox.app.player.PlayItem
 import com.streambox.app.player.play
 
@@ -266,6 +268,20 @@ private fun categoryTitle(catId: String, cats: List<Category>, total: Int) = whe
     else -> cats.firstOrNull { it.id == catId }?.name ?: "Channels"
 }
 
+/** The channels of a category, one of your own, or one of the built-in lists. */
+fun channelsIn(pid: String, catId: String, streams: List<LiveStream>, favs: Set<String>, own: OwnCategory?): List<LiveStream> = when (catId) {
+    CAT_ALL -> streams
+    CAT_FAV -> streams.filter { it.id in favs }
+    CAT_RECENT -> {
+        val byId = streams.associateBy { it.id }
+        Repo.prefs.recents(pid).filter { it.type == "live" }.mapNotNull { byId[it.id] }
+    }
+    else -> if (own != null) { // in the order you added them
+        val byId = streams.associateBy { it.id }
+        own.channels.mapNotNull { byId[it] }
+    } else streams.filter { it.categoryId == catId }
+}
+
 // ---------- Live channels with EPG ----------
 
 @Composable
@@ -298,18 +314,7 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
 
     val shown = remember(data, catId, favs, s.query, s.sort, s.favOnly, hits, own) {
         val streams = data?.first ?: return@remember emptyList<LiveStream>()
-        var list = when (catId) {
-            CAT_ALL -> streams
-            CAT_FAV -> streams.filter { it.id in favs }
-            CAT_RECENT -> {
-                val byId = streams.associateBy { it.id }
-                Repo.prefs.recents(pid).filter { it.type == "live" }.mapNotNull { byId[it.id] }
-            }
-            else -> if (own != null) { // in the order you added them
-                val byId = streams.associateBy { it.id }
-                own.channels.mapNotNull { byId[it] }
-            } else streams.filter { it.categoryId == catId }
-        }
+        var list = channelsIn(pid, catId, streams, favs, own)
         if (s.favOnly) list = list.filter { it.id in favs }
         list = list.applySort(s.sort, { it.name }, { it.added })
         val q = s.query.trim()
@@ -325,15 +330,17 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
     }
 
     val mem = rememberFocusMemory()
-    var menu by remember { mutableStateOf<LiveStream?>(null) }
+    var menu by remember { mutableStateOf<Pair<LiveStream, EpgEntry?>?>(null) }
+    val add = com.streambox.app.player.rememberMultiAdd(pid)
     var picking by remember { mutableStateOf(false) }
-    var record by remember { mutableStateOf<LiveStream?>(null) }
-    menu?.let { ch -> ChannelMenu(pid, ch, onRecord = { menu = null; record = ch }) { menu = null } }
-    record?.let { ch -> RecordDialog(pid, ch.id, ch.name, ch.icon, null) { record = null } }
+    var record by remember { mutableStateOf<Pair<LiveStream, EpgEntry?>?>(null) }
+    menu?.let { (ch, e) -> ChannelMenu(pid, ch, e, onMulti = { menu = null; add(ch, e, false) }, onRecord = { menu = null; record = ch to e }) { menu = null } }
+    record?.let { (ch, e) -> RecordDialog(pid, ch.id, ch.name, ch.icon, e) { record = null } }
     if (picking && own != null) com.streambox.app.player.ChannelPicker(pid, onDismiss = { picking = false }) { ch ->
         picking = false
         if (ch.id !in own.channels) Repo.prefs.toggleInOwn(pid, own.id, ch.id)
     }
+    fun found(ch: LiveStream) = hit(ch)?.let { EpgEntry(it.title, "", it.start, it.end) }
     fun playAt(i: Int) {
         val fmt = Repo.prefs.liveFormat
         ctx.play(pid, shown.map {
@@ -364,7 +371,8 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                     focus = mem,
                     onPlay = { playAt(it) },
                     onToggleFav = { toggleFav(ctx, pid, "live", it.id, it.name) },
-                    onMenu = { menu = it },
+                    onMenu = { ch, e -> menu = ch to e },
+                    onAdd = add,
                     onAlert = { title ->
                         val added = Repo.prefs.addTopic(com.streambox.app.data.Topic(label = title, query = title))
                         if (added) com.streambox.app.data.Alerts.scanNow(ctx)
@@ -383,12 +391,12 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
-                        ChannelTile(ch, client, ch.id in favs, hit(ch), Modifier.tvFocus(mem, ch.id, i == 0), { playAt(i) }, { toggleFav(ctx, pid, "live", ch.id, ch.name) }) { menu = ch }
+                        ChannelTile(ch, client, ch.id in favs, hit(ch), Modifier.tvFocus(mem, ch.id, i == 0).multiKeys { quick -> add(ch, found(ch), quick) }, { playAt(i) }, { toggleFav(ctx, pid, "live", ch.id, ch.name) }) { menu = ch to found(ch) }
                     }
                 }
                 else -> LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
                     itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
-                        ChannelRow(ch, client, ch.id in favs, hit(ch), Modifier.tvFocus(mem, ch.id, i == 0), { playAt(i) }, { toggleFav(ctx, pid, "live", ch.id, ch.name) }) { menu = ch }
+                        ChannelRow(ch, client, ch.id in favs, hit(ch), Modifier.tvFocus(mem, ch.id, i == 0).multiKeys { quick -> add(ch, found(ch), quick) }, { playAt(i) }, { toggleFav(ctx, pid, "live", ch.id, ch.name) }) { menu = ch to found(ch) }
                     }
                 }
             }

@@ -148,7 +148,7 @@ private fun PresetButton(number: Int, preset: Preset?, active: Boolean, modifier
 
 /** Search across every live channel in the profile and pick one. */
 @Composable
-fun ChannelPicker(pid: String, onDismiss: () -> Unit, onPick: (LiveStream) -> Unit) {
+fun ChannelPicker(pid: String, onDismiss: () -> Unit, onShow: ((com.streambox.app.ui.ShowHit) -> Unit)? = null, onPick: (LiveStream) -> Unit) {
     val mem = rememberFocusMemory()
     val client = remember(pid) { Repo.client(pid) }
     val all by produceState(emptyList<LiveStream>(), client) {
@@ -157,6 +157,8 @@ fun ChannelPicker(pid: String, onDismiss: () -> Unit, onPick: (LiveStream) -> Un
         value = runCatching { client?.liveStreams() ?: emptyList() }.getOrDefault(emptyList()).sortedBy { if (it.id in favs) 0 else 1 }
     }
     var query by remember { mutableStateOf("") }
+    var programs by remember { mutableStateOf(false) }
+    val hits = if (programs) rememberShowHits(pid, all, query) else null
     val shown = remember(all, query) {
         val q = query.trim()
         (if (q.isEmpty()) all else all.filter { it.name.contains(q, ignoreCase = true) }).take(300)
@@ -165,7 +167,8 @@ fun ChannelPicker(pid: String, onDismiss: () -> Unit, onPick: (LiveStream) -> Un
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF1C1C1C), modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
             Column(Modifier.padding(16.dp)) {
-                Text("Choose a channel", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (onShow != null) "Choose a channel or program" else "Choose a channel", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                if (onShow != null) SearchTabs(programs) { programs = it }
                 Spacer(Modifier.height(10.dp))
                 BasicTextField(
                     value = query,
@@ -176,13 +179,18 @@ fun ChannelPicker(pid: String, onDismiss: () -> Unit, onPick: (LiveStream) -> Un
                     modifier = Modifier.fillMaxWidth().notFocusedFirst().remoteTextField().clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFF2A2A2A)).padding(12.dp),
                     decorationBox = { inner ->
-                        Box { if (query.isEmpty()) Text("Search channels", color = Color(0xFF777777), fontSize = 17.sp); inner() }
+                        Box { if (query.isEmpty()) Text(if (programs) "Search programs, such as world juniors" else "Search channels", color = Color(0xFF777777), fontSize = 17.sp); inner() }
                     },
                 )
                 Spacer(Modifier.height(8.dp))
                 if (all.isEmpty()) {
                     Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator(color = Pal.Red)
+                    }
+                } else if (programs) {
+                    if (hits.isNullOrEmpty()) NoShows(query, hits == null)
+                    LazyColumn(Modifier.weight(1f, fill = false)) {
+                        listItemsIndexed(hits.orEmpty(), key = { _, h -> "${h.channel.id}|${h.start}" }) { _, h -> ShowLine(h, Modifier.fillMaxWidth().clickable { onShow?.invoke(h) }.padding(8.dp)) }
                     }
                 } else {
                     LazyColumn(Modifier.weight(1f, fill = false)) {

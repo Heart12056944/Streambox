@@ -60,7 +60,7 @@ fun NameDialog(title: String, start: String, onDismiss: () -> Unit, onDone: (Str
 
 /** Long press on a channel: favourites, your own categories, and recording. */
 @Composable
-fun ChannelMenu(pid: String, ch: LiveStream, onRecord: () -> Unit, onDismiss: () -> Unit) {
+fun ChannelMenu(pid: String, ch: LiveStream, show: EpgEntry?, onMulti: () -> Unit, onRecord: () -> Unit, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     val all by Repo.prefs.ownCategories.collectAsState()
     val own = all[pid] ?: Repo.prefs.ownCategories(pid)
@@ -75,8 +75,10 @@ fun ChannelMenu(pid: String, ch: LiveStream, onRecord: () -> Unit, onDismiss: ()
         }
         return
     }
-    MenuDialog(ch.name, onDismiss) {
+    MenuDialog(show?.title ?: ch.name, onDismiss) {
+        if (show != null) Text("${fmtTime(show.start)} – ${fmtTime(show.end)} · ${ch.name}", color = Pal.Blue, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 8.dp))
         MenuLine(if (ch.id in favs) "Remove from favourites" else "Add to favourites", first = true) { toggleFav(ctx, pid, "live", ch.id, ch.name); onDismiss() }
+        MenuLine("Add to multiscreen") { onMulti() }
         MenuLine("Record") { onRecord() }
         Text("Your categories", color = Pal.Red, fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 2.dp))
         own.forEach { c -> MenuLine((if (ch.id in c.channels) "✓  " else "+  ") + c.name, if (ch.id in c.channels) Pal.Blue else Color.White) { Repo.prefs.toggleInOwn(pid, c.id, ch.id) } }

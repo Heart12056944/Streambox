@@ -150,6 +150,19 @@ fun Modifier.remoteLongPress(onLong: (() -> Unit)?, onFav: (() -> Unit)? = null,
     }
 }
 
+/** Fast-forward and rewind add something to multiscreen: ⏩ asks where, ⏪ (quick) doesn't. */
+@Composable
+fun Modifier.multiKeys(onAdd: ((quick: Boolean) -> Unit)?): Modifier {
+    if (!Tv.on || onAdd == null) return this
+    val act by rememberUpdatedState(onAdd)
+    return this.onPreviewKeyEvent { ev ->
+        val e = ev.nativeKeyEvent
+        if (e.keyCode != KeyEvent.KEYCODE_MEDIA_FAST_FORWARD && e.keyCode != KeyEvent.KEYCODE_MEDIA_REWIND) return@onPreviewKeyEvent false
+        if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) act(e.keyCode == KeyEvent.KEYCODE_MEDIA_REWIND)
+        true
+    }
+}
+
 /**
  * For a text box above a list in a pop-up: on a TV the list should have the remote first. Otherwise the
  * box takes it and the keyboard opens over the list.

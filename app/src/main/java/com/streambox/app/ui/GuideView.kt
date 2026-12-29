@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.style.TextAlign
 import kotlin.math.roundToInt
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -47,6 +48,7 @@ import com.streambox.app.FocusMemory
 import com.streambox.app.Tv
 import com.streambox.app.data.EpgEntry
 import com.streambox.app.remoteLongPress
+import com.streambox.app.multiKeys
 import com.streambox.app.tvFocus
 import com.streambox.app.data.LiveStream
 import com.streambox.app.data.XtreamClient
@@ -78,8 +80,12 @@ fun EpgGuide(
     focus: FocusMemory,
     onPlay: (Int) -> Unit,
     onToggleFav: (LiveStream) -> Unit,
-    onMenu: (LiveStream) -> Unit,
+    onMenu: (LiveStream, EpgEntry?) -> Unit,
     onAlert: ((String) -> Unit)? = null,
+    /** Adds to multiscreen; true means without asking where. */
+    onAdd: ((LiveStream, EpgEntry?, Boolean) -> Unit)? = null,
+    /** Choosing something that hasn't started, instead of its details. */
+    onLater: ((LiveStream, EpgEntry) -> Unit)? = null,
 ) {
     val now by produceState(nowSec()) {
         while (true) { delay(30_000); value = nowSec() }
@@ -166,9 +172,10 @@ fun EpgGuide(
                     totalWidth = totalWidth,
                     now = now,
                     onPlay = { onPlay(i) },
-                    onLong = { onMenu(ch) },
+                    onLong = { e -> onMenu(ch, e) },
                     onFav = { onToggleFav(ch) },
-                    onDetail = { e -> detail = i to e },
+                    onDetail = { e -> if (onLater != null && e.start > nowSec()) onLater(ch, e) else detail = i to e },
+                    onAdd = onAdd?.let { f -> { e, quick -> f(ch, e, quick) } },
                 )
             }
         }
@@ -191,7 +198,10 @@ fun EpgGuide(
                         Spacer(Modifier.height(8.dp))
                         Text(e.description, fontSize = 14.sp)
                     }
-                    if (ch != null && e.end > nowSec()) RecordButton { detail = null; record = ch to e }
+                    if (ch != null && e.end > nowSec()) {
+                        RecordButton { detail = null; record = ch to e }
+                        if (onAdd != null) TextButton(onClick = { detail = null; onAdd(ch, e, false) }, contentPadding = PaddingValues(vertical = 8.dp)) { Text("Add to multiscreen", color = Color.White, fontSize = 16.sp) }
+                    }
                 }
             },
             confirmButton = {
@@ -232,9 +242,10 @@ private fun GuideRow(
     totalWidth: Dp,
     now: Long,
     onPlay: () -> Unit,
-    onLong: () -> Unit,
+    onLong: (EpgEntry?) -> Unit,
     onFav: () -> Unit,
     onDetail: (EpgEntry) -> Unit,
+    onAdd: ((EpgEntry?, Boolean) -> Unit)?,
 ) {
     val hasEpg = !ch.epgChannelId.isNullOrBlank()
     val density = LocalDensity.current
@@ -253,9 +264,9 @@ private fun GuideRow(
     Row(Modifier.fillMaxWidth().height(ROW_HEIGHT)) {
         FocusCard(
             onClick = onPlay,
-            onLongClick = onLong,
+            onLongClick = { onLong(null) },
             onFav = onFav,
-            modifier = cell.width(CHANNEL_WIDTH).fillMaxHeight().padding(2.dp),
+            modifier = cell.multiKeys(onAdd?.let { f -> { quick -> f(null, quick) } }).width(CHANNEL_WIDTH).fillMaxHeight().padding(2.dp),
             shape = RoundedCornerShape(6.dp),
         ) {
             Column(
@@ -349,14 +360,15 @@ private fun GuideRow(
                             Modifier
                                 // With a remote, going right from the channel starts at what's on now
                                 .then(if (Tv.on && e.end <= now) Modifier.focusProperties { canFocus = false } else Modifier)
-                                .remoteLongPress(if (e.start > now) ({ onToggleEvent(e) }) else onLong, onFav = if (e.start > now) ({ onToggleEvent(e) }) else onFav)
+                                .remoteLongPress(if (e.start > now) ({ onToggleEvent(e) }) else ({ onLong(e) }), onFav = if (e.start > now) ({ onToggleEvent(e) }) else onFav)
+                                .multiKeys(onAdd?.let { f -> { quick -> f(e, quick) } })
                                 .offset(x = xOf(s, winStart))
                                 .width(xOf(en, winStart) - xOf(s, winStart))
                                 .fillMaxHeight()
                                 .padding(2.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (onNow) NowFill else Pal.Card)
-                                .clickable(touch, LocalIndication.current) { if (onNow) onPlay() else onDetail(e) }
+                                .combinedClickable(touch, LocalIndication.current, onLongClick = if (Tv.on) null else ({ onLong(e) })) { if (onNow) onPlay() else onDetail(e) }
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                         ) {
                             // Keep the title in view when the programme began off-screen to the left.

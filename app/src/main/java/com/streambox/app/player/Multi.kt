@@ -29,6 +29,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -61,8 +63,9 @@ import com.streambox.app.data.Repo
 import com.streambox.app.data.USER_AGENT
 import com.streambox.app.data.Watching
 import com.streambox.app.rememberFocusMemory
-import com.streambox.app.notFocusedFirst
-import com.streambox.app.remoteTextField
+import com.streambox.app.multiKeys
+import com.streambox.app.data.fmtTime
+import com.streambox.app.data.nowSec
 import com.streambox.app.remoteLongPress
 import com.streambox.app.tvRing
 import com.streambox.app.tvFocus
@@ -72,16 +75,11 @@ import com.streambox.app.ui.TvAlerts
 import com.streambox.app.ui.TvPairPrompt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 const val MAX_SCREENS = 4
-
-/** What multiscreen is showing: 2 to 4 places, some maybe empty. [big] is the one drawn larger, if any. */
-@Serializable
-data class MultiSetup(val channels: List<Preset?> = listOf(null, null), val sound: Int = 0, val big: Int? = null)
 
 class Place(val x: Float, val y: Float, val w: Float, val h: Float)
 
@@ -115,6 +113,10 @@ class Screen(val key: Int, channel: Preset?) {
     var player by mutableStateOf<ExoPlayer?>(null)
     var error by mutableStateOf<String?>(null)
     var buffering by mutableStateOf(false)
+    /** What takes this place over later. */
+    var next by mutableStateOf<NextShow?>(null)
+    var since = 0L
+    val used get() = channel != null || next != null
 }
 
 @OptIn(UnstableApi::class)
@@ -128,35 +130,59 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
         private set
     private var running = false
 
-    val setup get() = MultiSetup(screens.map { it.channel }, sound, big)
-    private fun save() { if (screens.any { it.channel != null }) Repo.prefs.saveMulti(pid, setup) }
+    init { screens.forEachIndexed { i, s -> s.next = setup.next.getOrNull(i); s.since = setup.since.getOrElse(i) { 0L } } }
 
-    /** Shows exactly these channels, keeping any that are already playing. */
-    fun show(channels: List<Preset>) {
-        val keep = screens.filter { s -> channels.any { it.id == s.channel?.id } }
-        val heard = screens.getOrNull(sound)?.channel?.id
-        screens.filter { it !in keep }.forEach { close(it) }
-        screens = channels.map { ch -> keep.firstOrNull { it.channel?.id == ch.id } ?: Screen(nextKey++, ch) }
-        big = null
-        sound = channels.indexOfFirst { it.id == heard }.coerceAtLeast(0)
-        screens.filter { it !in keep }.forEach { open(it) }
+    val setup get() = MultiSetup(screens.map { it.channel }, sound, big, screens.map { it.next }, screens.map { it.since })
+    private fun save() { if (screens.any { it.used }) Repo.prefs.saveMulti(pid, setup) }
+
+    /** Changes to [to], keeping every channel that's already playing. */
+    private fun become(to: MultiSetup) {
+        val old = screens
+        val heard = old.getOrNull(sound)
+        val kept = to.channels.map { ch -> if (ch == null) null else old.firstOrNull { it.channel?.id == ch.id } }
+        val spare = old.filter { it !in kept }.toMutableList()
+        val fill = ArrayList<Screen>()
+        val now = to.channels.mapIndexed { i, ch ->
+            val s = kept[i] ?: (old.getOrNull(i)?.takeIf { it in spare } ?: Screen(nextKey++, null)).also { spare.remove(it); fill += it; if (it.channel != null) close(it); it.channel = ch }
+            s.next = to.next.getOrNull(i)
+            s.since = to.since.getOrElse(i) { 0L }
+            s
+        }
+        spare.forEach { close(it) }
+        screens = now
+        sound = now.indexOf(heard).coerceAtLeast(0)
+        if (now[sound].channel == null) sound = now.indexOfFirst { it.channel != null }.coerceAtLeast(0) // the first one you add gets the sound
+        big = to.big?.takeIf { it in now.indices }
+        fill.forEach { open(it) }
         applySound()
         save()
     }
 
+    /** Shows exactly these, keeping any that are already playing. */
+    fun show(picks: List<Pick>) {
+        val at = System.currentTimeMillis()
+        val was = picks.map { p -> if (p.show == null) screens.firstOrNull { it.channel?.id == p.ch.id } else screens.firstOrNull { it.next == p.show } }
+        become(MultiSetup(
+            picks.map { if (it.show == null) it.ch else null }, sound, null,
+            picks.mapIndexed { i, p -> p.show ?: was[i]?.next }, was.map { it?.since ?: at },
+        ))
+    }
+
+    /** Puts [ch] in place [i] now, or when [show] starts. */
+    fun put(i: Int, ch: Preset, show: NextShow?) {
+        become(setup.put(i, ch, show))
+        if (show == null) Repo.prefs.addRecent(pid, RecentItem("live", ch.id, ch.name, ch.icon))
+    }
+
+    fun cancelNext(i: Int) { screens[i].next = null; save() }
+
+    /** Switches any place whose programme has started. */
+    fun due() { val now = nowSec(); if (screens.any { s -> s.next.let { it != null && it.start <= now } }) become(setup.due(now)) }
+
     fun start() { running = true; screens.forEach { open(it) }; save() }
     fun stop() { running = false; screens.forEach { close(it) } }
 
-    fun set(i: Int, ch: Preset) {
-        val s = screens[i]
-        close(s)
-        s.channel = ch
-        // Sound goes to the first channel you add
-        if (screens.count { it.channel != null } == 1) sound = i
-        open(s)
-        save()
-        Repo.prefs.addRecent(pid, RecentItem("live", ch.id, ch.name, ch.icon))
-    }
+    fun set(i: Int, ch: Preset) = put(i, ch, null)
 
     fun retry(i: Int) { close(screens[i]); open(screens[i]) }
     fun hear(i: Int) { sound = i; applySound(); save() }
@@ -222,7 +248,7 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
 class MultiActivity : ComponentActivity() {
     private lateinit var c: MultiController
     private val choosing = mutableStateOf(false)
-    private var ticked: List<Preset> = emptyList()
+    private var ticked: List<Pick> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -230,10 +256,11 @@ class MultiActivity : ComponentActivity() {
         if (Repo.client(pid) == null) { finish(); return }
         val asked = intent.getStringExtra("setup")?.takeIf { savedInstanceState == null }?.let { runCatching { Json.decodeFromString<MultiSetup>(it) }.getOrNull() }
         // Opened from a menu, or from one channel: choose what to show first.
-        val choose = asked == null || asked.channels.any { it == null }
-        ticked = (asked ?: Repo.prefs.multi(pid))?.channels.orEmpty().filterNotNull()
+        val saved = Repo.prefs.multi(pid)?.due()
+        val choose = if (asked == null) saved?.fresh != true else asked.channels.indices.any { !asked.used(it) }
+        ticked = (asked ?: saved)?.picks().orEmpty()
         choosing.value = choose && savedInstanceState == null
-        c = MultiController(this, pid, if (choosing.value) MultiSetup() else asked ?: Repo.prefs.multi(pid) ?: MultiSetup())
+        c = MultiController(this, pid, if (choosing.value) MultiSetup() else asked ?: saved ?: MultiSetup())
         applyOrientation()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -243,9 +270,9 @@ class MultiActivity : ComponentActivity() {
         }
         setContent {
             StreamboxTheme {
-                if (choosing.value) MultiPicker(c.pid, c.screens.mapNotNull { it.channel }.ifEmpty { ticked }, onCancel = {
+                if (choosing.value) MultiPicker(c.pid, c.setup.picks().ifEmpty { ticked }, onCancel = {
                     choosing.value = false
-                    if (c.screens.none { it.channel != null }) finish()
+                    if (c.screens.none { it.used }) finish()
                 }) { choosing.value = false; c.show(it) }
                 MultiScreen(c, onChoose = { choosing.value = true }, onFull = { i ->
                     val client = Repo.client(c.pid)
@@ -292,6 +319,9 @@ class MultiActivity : ComponentActivity() {
     }
 }
 
+/** What's in each place, as ticks for the picker. */
+private fun MultiSetup.picks(): List<Pick> = channels.indices.mapNotNull { i -> channels[i]?.let { Pick(it) } ?: next.getOrNull(i)?.let { Pick(it.channel, it) } }
+
 @OptIn(UnstableApi::class)
 @Composable
 private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) -> Unit, onSend: () -> Unit) {
@@ -299,6 +329,11 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
     var picking by remember { mutableStateOf<Int?>(null) }
     var poke by remember { mutableIntStateOf(0) }
     var names by remember { mutableStateOf(true) }
+    var guide by remember { mutableStateOf(false) }
+    var target by remember { mutableIntStateOf(c.sound) } // the place the guide changes
+    val back = remember { FocusRequester() }
+    LaunchedEffect(Unit) { while (true) { c.due(); delay(2000) } }
+    LaunchedEffect(guide) { if (!guide && Tv.on) { withFrameNanos { }; runCatching { back.requestFocus() } } }
     LaunchedEffect(poke, c.screens.map { it.channel }) { names = true; delay(5000); names = false }
     val mem = rememberFocusMemory()
 
@@ -308,20 +343,28 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
     val showing = c.screens.count { it.channel != null }
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
-        val places = multiPlaces(c.screens.size, c.big, maxWidth.value, maxHeight.value)
+        val n = c.screens.size
+        val at = target.coerceIn(c.screens.indices)
+        // With the guide open the pictures go side by side above it, which is the largest they can be in that space.
+        val wide = maxWidth >= maxHeight
+        val top = if (!guide) maxHeight else if (wide) minOf(maxWidth / n * (9f / 16f), maxHeight * 0.5f) else maxHeight * 0.42f
+        val places = if (guide && wide) List(n) { Place(maxWidth.value / n * it, 0f, maxWidth.value / n, top.value) } else multiPlaces(n, c.big, maxWidth.value, top.value)
         c.screens.forEachIndexed { i, s ->
             val r = places[i]
             key(s.key) {
                 Tile(
-                    s, heard = i == c.sound, names = names,
+                    s, heard = i == c.sound, names = names || guide, chosen = guide && i == at,
                     modifier = Modifier.offset(r.x.dp, r.y.dp).size(r.w.dp, r.h.dp)
-                        .tvFocus(mem, "${s.key}", first = i == c.sound).remoteLongPress({ if (s.channel != null) menu = i else onChoose() }, menu = true),
-                    onFocus = { poke++ },
-                    onLong = { if (s.channel != null) menu = i else onChoose() },
+                        .then(if (i == at) Modifier.focusRequester(back) else Modifier)
+                        .tvFocus(mem, "${s.key}", first = i == c.sound).multiKeys { target = i; guide = true }
+                        .remoteLongPress({ if (s.used) menu = i else onChoose() }, menu = true),
+                    onFocus = { poke++; target = i },
+                    onLong = { if (s.used) menu = i else onChoose() },
                 ) {
                     poke++
+                    target = i
                     when {
-                        s.channel == null -> onChoose()
+                        s.channel == null -> if (guide) {} else if (s.used) menu = i else onChoose()
                         s.error != null -> c.retry(i)
                         i != c.sound -> c.hear(i)
                         else -> menu = i
@@ -330,9 +373,13 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
             }
         }
         // Phones: a plain button, shown with the names
-        if (names && !Tv.on && showing > 0) TextButton(onClick = onChoose, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(Color(0xCC1E1E1E))) {
-            Icon(Icons.Filled.Add, null, tint = Color.White); Spacer(Modifier.width(6.dp)); Text("Choose channels", color = Color.White)
+        if (names && !Tv.on && !guide && c.screens.any { it.used }) Row(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+            val pill = Modifier.clip(RoundedCornerShape(50)).background(Color(0xCC1E1E1E))
+            TextButton(onClick = { guide = true }, modifier = pill) { Text("Guide", color = Color.White) }
+            Spacer(Modifier.width(8.dp))
+            TextButton(onClick = onChoose, modifier = pill) { Icon(Icons.Filled.Add, null, tint = Color.White); Spacer(Modifier.width(6.dp)); Text("Choose channels", color = Color.White) }
         }
+        if (guide) MultiGuide(c, at, Modifier.offset(y = top).size(maxWidth, maxHeight - top)) { guide = false }
         val max = limit
         if (max != null && showing > max) {
             var show by remember(showing) { mutableStateOf(true) }
@@ -352,11 +399,14 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
         fun pick(f: () -> Unit) { menu = null; f() }
         AlertDialog(
             onDismissRequest = { menu = null },
-            title = { Text(s.channel?.name ?: "Screen ${i + 1}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            title = { Text(s.channel?.name ?: s.next?.title ?: "Screen ${i + 1}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column {
-                    if (i != c.sound) MenuRow("Listen to this one") { pick { c.hear(i) } }
-                    MenuRow("Watch full screen", Modifier.tvFocus(rows, "full", first = true)) { pick { onFull(i) } }
+                    s.next?.let { x -> Text("At ${fmtTime(x.start)}: ${x.title} on ${x.channel.name}", color = Pal.Blue, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 6.dp)) }
+                    if (i != c.sound && s.channel != null) MenuRow("Listen to this one") { pick { c.hear(i) } }
+                    if (s.channel != null) MenuRow("Watch full screen", Modifier.tvFocus(rows, "full", first = true)) { pick { onFull(i) } }
+                    MenuRow("TV guide", Modifier.tvFocus(rows, "guide", first = s.channel == null)) { pick { target = i; guide = true } }
+                    if (s.next != null) MenuRow("Don't switch at ${fmtTime(s.next!!.start)}") { pick { if (s.channel == null) c.remove(i) else c.cancelNext(i) } }
                     MenuRow("Choose channels") { pick(onChoose) }
                     MenuRow("Swap just this channel") { pick { picking = i } }
                     if (c.big == i) MenuRow("Make all the same size") { pick { c.makeBig(null) } }
@@ -371,7 +421,10 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
     }
 
     picking?.let { i ->
-        ChannelPicker(c.pid, onDismiss = { picking = null }) { ch ->
+        ChannelPicker(c.pid, onDismiss = { picking = null }, onShow = { h ->
+            picking = null
+            if (i <= c.screens.lastIndex) c.put(i, h.channel.preset(), laterShow(h.channel, h.entry()))
+        }) { ch ->
             picking = null
             if (i <= c.screens.lastIndex) c.set(i, Preset(ch.id, ch.name, ch.icon))
         }
@@ -381,7 +434,7 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Tile(s: Screen, heard: Boolean, names: Boolean, modifier: Modifier, onFocus: () -> Unit, onLong: () -> Unit, onClick: () -> Unit) {
+private fun Tile(s: Screen, heard: Boolean, names: Boolean, chosen: Boolean, modifier: Modifier, onFocus: () -> Unit, onLong: () -> Unit, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     LaunchedEffect(focused) { if (focused) onFocus() }
@@ -406,6 +459,10 @@ private fun Tile(s: Screen, heard: Boolean, names: Boolean, modifier: Modifier, 
             modifier = Modifier.fillMaxSize(),
         )
         when {
+            s.channel == null && s.next != null -> Column(Modifier.padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(s.next!!.title, color = Color.White, fontSize = 16.sp, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text("Starts at ${fmtTime(s.next!!.start)} · ${s.next!!.channel.name}", color = Pal.Blue, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             s.channel == null -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Filled.Add, null, tint = Color(0xFF888888), modifier = Modifier.size(44.dp))
                 Text("Add a channel", color = Pal.Muted, fontSize = 16.sp)
@@ -422,51 +479,52 @@ private fun Tile(s: Screen, heard: Boolean, names: Boolean, modifier: Modifier, 
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (heard) { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = Pal.Blue, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)) }
-            Text(label, color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label + (s.next?.let { " · ${fmtTime(it.start)} ${it.title}" } ?: ""), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (focused && Tv.on) Box(Modifier.matchParentSize().border(3.dp, Pal.Yellow))
+        if (chosen || focused && Tv.on) Box(Modifier.matchParentSize().border(3.dp, Pal.Yellow))
         else if (heard && names && s.channel != null) Box(Modifier.matchParentSize().border(1.dp, Pal.Blue))
     }
 }
 
 /** Tick 2 to 4 channels in one list, then Watch. */
 @Composable
-private fun MultiPicker(pid: String, start: List<Preset>, onCancel: () -> Unit, onDone: (List<Preset>) -> Unit) {
+private fun MultiPicker(pid: String, start: List<Pick>, onCancel: () -> Unit, onDone: (List<Pick>) -> Unit) {
     var ticked by remember { mutableStateOf(start.take(MAX_SCREENS)) }
     var query by remember { mutableStateOf("") }
+    var programs by remember { mutableStateOf(false) }
     val mem = rememberFocusMemory()
     val all by produceState<List<com.streambox.app.data.LiveStream>?>(null, pid) {
         val favs = Repo.prefs.favorites(pid, "live")
         val mine = Repo.prefs.ownCategories(pid).flatMap { it.channels }.toSet()
-        val first = start.map { it.id }.toSet()
+        val first = start.map { it.ch.id }.toSet()
         value = runCatching { Repo.client(pid)?.liveStreams() }.getOrNull().orEmpty()
             .sortedBy { if (it.id in first) 0 else if (it.id in favs) 1 else if (it.id in mine) 2 else 3 }
     }
     val shown = remember(all, query) { all.orEmpty().filter { ch -> query.trim().split(' ').all { ch.name.contains(it, ignoreCase = true) } }.take(300) }
-    fun tick(p: Preset) { ticked = if (ticked.any { it.id == p.id }) ticked.filterNot { it.id == p.id } else if (ticked.size < MAX_SCREENS) ticked + p else ticked }
+    val hits = if (programs) rememberShowHits(pid, all, query) else null
+    fun tick(p: Pick) { ticked = if (ticked.any { it.key == p.key }) ticked.filterNot { it.key == p.key } else if (ticked.size < MAX_SCREENS) ticked + p else ticked }
 
     androidx.compose.ui.window.Dialog(onDismissRequest = onCancel, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(color = Color(0xFF161616), shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.94f)) {
             Row(Modifier.padding(16.dp)) {
                 Column(Modifier.weight(1f)) {
-                    Text("Tick 2 to 4 channels", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                    androidx.compose.foundation.text.BasicTextField(
-                        query, { query = it }, singleLine = true, cursorBrush = androidx.compose.ui.graphics.SolidColor(Pal.Red),
-                        textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 16.sp),
-                        modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth().notFocusedFirst().remoteTextField().clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2A2A)).padding(10.dp),
-                        decorationBox = { inner -> Box { if (query.isEmpty()) Text("Search channels", color = Color(0xFF777777), fontSize = 16.sp); inner() } },
-                    )
+                    Text(if (programs) "Tick 2 to 4 programs or channels" else "Tick 2 to 4 channels", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    SearchTabs(programs) { programs = it }
+                    PickerField(query, programs) { query = it }
                     if (all == null) CircularProgressIndicator(color = Pal.Red, modifier = Modifier.padding(24.dp))
+                    else if (programs && hits.isNullOrEmpty()) NoShows(query, hits == null)
+                    val list: List<Triple<Pick, com.streambox.app.ui.ShowHit?, String>> = if (programs) hits.orEmpty().map { Triple(Pick(it.channel.preset(), laterShow(it.channel, it.entry())), it, "p${it.channel.id}|${it.start}") }
+                        else shown.map { Triple(Pick(it.preset()), null, it.id) }
                     androidx.compose.foundation.lazy.LazyColumn {
-                        items(shown.size, key = { shown[it].id }) { i ->
-                            val ch = shown[i]
-                            val n = ticked.indexOfFirst { it.id == ch.id }
-                            Row(Modifier.tvFocus(mem, ch.id, first = i == 0).fillMaxWidth().clickable { tick(Preset(ch.id, ch.name, ch.icon)) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        items(list.size, key = { list[it].third }) { i ->
+                            val (p, h, key) = list[i]
+                            val n = ticked.indexOfFirst { it.key == p.key }
+                            Row(Modifier.tvFocus(mem, key, first = i == 0).fillMaxWidth().clickable { tick(p) }.padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Box(Modifier.size(26.dp).clip(RoundedCornerShape(50)).background(if (n >= 0) Pal.Red else Color(0xFF333333)), contentAlignment = Alignment.Center) {
                                     if (n >= 0) Text("${n + 1}", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
                                 }
                                 Spacer(Modifier.width(12.dp))
-                                Text(ch.name, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (h != null) ShowLine(h) else Text(p.ch.name, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -477,7 +535,7 @@ private fun MultiPicker(pid: String, start: List<Preset>, onCancel: () -> Unit, 
                     BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Color.Black)) {
                         multiPlaces(ticked.size.coerceAtLeast(2), null, maxWidth.value, maxHeight.value).forEachIndexed { i, r ->
                             Box(Modifier.offset(r.x.dp, r.y.dp).size(r.w.dp, r.h.dp).padding(1.dp).background(if (i < ticked.size) Color(0xFF3A1518) else Color(0xFF222222)), contentAlignment = Alignment.Center) {
-                                Text(ticked.getOrNull(i)?.name ?: "${i + 1}", color = Color.White, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(3.dp))
+                                Text(ticked.getOrNull(i)?.label ?: "${i + 1}", color = Color.White, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.padding(3.dp))
                             }
                         }
                     }

@@ -405,6 +405,10 @@ class Prefs(context: Context) {
         sp.getString("multi_$pid", null)?.let { runCatching { json.decodeFromString<com.streambox.app.player.MultiSetup>(it) }.getOrNull() }
     fun saveMulti(pid: String, m: com.streambox.app.player.MultiSetup) = sp.edit().putString("multi_$pid", json.encodeToString(m)).apply()
 
+    /** The category the guide in multiscreen was last on. */
+    fun multiCategory(pid: String): String? = sp.getString("multicat_$pid", null)
+    fun setMultiCategory(pid: String, id: String) = sp.edit().putString("multicat_$pid", id).apply()
+
     // ---------- Updates ----------
 
     var lastUpdateCheck: Long
