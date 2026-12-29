@@ -35,6 +35,7 @@ class TvTest {
         const val OK = KeyEvent.KEYCODE_DPAD_CENTER; const val BACK = KeyEvent.KEYCODE_BACK
     }
 
+    fun stream(id: String, name: String) = LiveStream(id, 1, name, null, null, null, false, 0, 0)
     fun shot(n: String) { val f = File(ctx.filesDir, "shots"); f.mkdirs(); Thread.sleep(700); d.takeScreenshot(File(f, "$n.png")) }
     fun <T> fail2(m: String): T { println("FAIL $m"); shot("FAIL_" + m.filter { it.isLetterOrDigit() }.take(30)); throw AssertionError(m) }
     fun see(t: String, ms: Long = 15000): UiObject2 = d.wait(Until.findObject(By.textContains(t)), ms) ?: fail2("text \"$t\" not found")
@@ -139,7 +140,7 @@ class TvTest {
         key(RIGHT); key(DOWN, 2); shot("t09_guide_moved"); key(RIGHT, 3); Thread.sleep(500); shot("t10_guide_later")
         hold(OK); until("alert saved from the guide", 4000) { Repo.prefs.eventAlerts.value.isNotEmpty() }
         key(OK); Thread.sleep(800); shot("t11_guide_detail"); key(BACK); key(LEFT, 6); shot("t12_guide_back_left")
-        Repo.prefs.eventAlerts.value.forEach { e -> AlertAlarms.toggleEvent(ctx, "t1", LiveStream(id = e.channels[0].streamId, name = "x"), EpgEntry(e.title, "", e.start, e.end)) }
+        Repo.prefs.eventAlerts.value.forEach { e -> AlertAlarms.toggleEvent(ctx, "t1", stream(e.channels[0].streamId, "x"), EpgEntry(e.title, "", e.start, e.end)) }
     }
 
     @Test fun e_live_player() {
@@ -194,7 +195,7 @@ class TvTest {
         Repo.prefs.addTopic(Topic(label = "Vancouver Canucks", query = "x")); see("Vancouver Canucks"); shot("t32_alerts")
         go("Vancouver Canucks"); key(OK); until("switched off", 4000) { !Repo.prefs.topics.value.single().enabled }
         ok("Remove Vancouver"); until("removed", 4000) { Repo.prefs.topics.value.isEmpty() }
-        val now = nowSec(); AlertAlarms.toggleEvent(ctx, "t1", LiveStream(id = "4", name = "Hockey Channel 4"), EpgEntry("Big Game", "", now + 600, now + 7200))
+        val now = nowSec(); AlertAlarms.toggleEvent(ctx, "t1", stream("4", "Hockey Channel 4"), EpgEntry("Big Game", "", now + 600, now + 7200))
         see("Starts in", 40000); shot("t33_popup"); ok("Watch"); until("plays it") { Watching.playing }; assertEquals("4", ctl().current!!.id); key(BACK)
     }
 

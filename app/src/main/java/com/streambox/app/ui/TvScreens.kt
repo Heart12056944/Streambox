@@ -74,7 +74,7 @@ fun PairScreen(onBack: () -> Unit, onSignedIn: (Profile) -> Unit) {
         AppBar("Set up from your phone", onBack)
         val url = server.url
         if (url == null) {
-            MessageView(Icons.Filled.WifiOff, "No network", "Connect this ${Tv.name} to the same Wi-Fi as your phone, then try again.", "Try again") { round++ }
+            MessageView(Icons.Filled.WifiOff, "No network", "Connect this ${Tv.name} to the same Wi-Fi as your phone, then try again.", actionLabel = "Try again", onAction = { round++ })
             return@Column
         }
         Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 32.dp), verticalAlignment = Alignment.CenterVertically) {
