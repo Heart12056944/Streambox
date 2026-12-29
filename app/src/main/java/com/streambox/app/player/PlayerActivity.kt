@@ -176,6 +176,16 @@ class PlayerActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && ::player.isInitialized && player.isPlaying) enterPip()
     }
 
+    /** Leaving with Back: stop now. Android may not get round to onStop for several seconds. */
+    override fun onPause() {
+        super.onPause()
+        if (isFinishing && ::controller.isInitialized) {
+            controller.visible = false
+            controller.saveProgress()
+            player.pause()
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         if (::controller.isInitialized && !isInPictureInPictureMode) {

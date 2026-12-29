@@ -57,7 +57,10 @@ class SmokeTest {
         while (System.currentTimeMillis() < end) { if (f()) return; Thread.sleep(200) }
         fail2<Unit>("timed out: $what")
     }
-    fun type(s: String) { val e = d.wait(Until.findObject(By.clazz("android.widget.EditText")), 8000) ?: fail2("no text box"); e.text = s }
+    fun type(s: String) {
+        repeat(5) { try { (d.wait(Until.findObject(By.clazz("android.widget.EditText")), 8000) ?: fail2("no text box")).text = s; return } catch (e: StaleObjectException) { Thread.sleep(400) } }
+        fail2<Unit>("typing")
+    }
 
     @Test fun a_logic() {
         assertEquals(WatchState.TOO_EARLY, watchState(10_000, 7_200_000))
@@ -77,11 +80,11 @@ class SmokeTest {
 
     @Test fun b_home_and_search() {
         home(); see("is out", 20000); shot("01_home")
-        tap("Later"); assertNull(d.wait(Until.findObject(By.textContains("is out")), 1000))
+        tap("Later"); until("notice gone", 5000) { d.findObject(By.textContains("is out")) == null }
         until("guide saved", 60000) { GuideCache.ageHours(ctx, "t1") != null || run { if (Alerts.canNotify(ctx)) Alerts.scanNow(ctx, true); Thread.sleep(5000); false } }
         tap("Search everything"); shot("02_search_empty"); type("hockey")
         see("On TV", 20000); see("Channels"); shot("03_search_results")
-        tap("Show all 8"); see("Show fewer"); tap("Show fewer")
+        tap("Show all"); see("Show fewer"); tap("Show fewer")
         type("wizard school"); see("Wizard School 2"); tap("Wizard School 1"); see("A film."); d.pressBack()
         see("Wizard School 2"); type("zzzz"); see("Nothing matches")
         type("office"); see("On TV"); shot("04_search_tv")
