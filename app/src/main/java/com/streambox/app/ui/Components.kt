@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -29,6 +30,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -195,6 +197,7 @@ fun AppBar(
 @Composable
 fun RowScope.SearchField(query: String, onChange: (String) -> Unit) {
     val focus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { if (query.isEmpty()) runCatching { focus.requestFocus() } }
     BasicTextField(
         value = query,
@@ -203,6 +206,7 @@ fun RowScope.SearchField(query: String, onChange: (String) -> Unit) {
         textStyle = TextStyle(color = Color.White, fontSize = 22.sp),
         cursorBrush = SolidColor(Pal.Red),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }), // results are already showing
         modifier = Modifier.weight(1f).focusRequester(focus),
         decorationBox = { inner ->
             Box {

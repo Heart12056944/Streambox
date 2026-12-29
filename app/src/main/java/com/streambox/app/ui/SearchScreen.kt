@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -63,7 +64,7 @@ fun <T> searchByName(list: List<T>, words: List<String>, name: (T) -> String): L
         .sortedBy { i -> val n = name(i); if (n.startsWith(whole, true)) 0 else if (n.contains(whole, true)) 1 else 2 }
 }
 
-private const val SHORT = 5
+private const val SHORT = 3
 private const val LONG = 200
 
 @Composable
@@ -75,6 +76,8 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
     var open by rememberSaveable { mutableStateOf("") } // the section showing all its results
     val listState = rememberLazyListState()
     var detail by remember { mutableStateOf<ShowHit?>(null) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(listState.isScrollInProgress) { if (listState.isScrollInProgress) keyboard?.hide() }
 
     // Each list loads on its own, so a slow or missing one doesn't hold up the others.
     val live by produceState<List<LiveStream>?>(null, client) { value = runCatching { client.liveStreams() }.getOrDefault(emptyList()) }

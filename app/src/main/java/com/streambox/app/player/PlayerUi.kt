@@ -433,7 +433,8 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     LaunchedEffect(overlay, poke, c.isPlaying) {
         if (overlay && c.isPlaying) { delay(5000); overlay = false }
     }
-    LaunchedEffect(c.notice) { if (c.notice != null) { delay(3000); c.notice = null } }
+    // Counted from when the video appears, not from when it started loading.
+    LaunchedEffect(c.notice, c.buffering) { if (c.notice != null && !c.buffering) { delay(3000); c.notice = null } }
     LaunchedEffect(resizeLabel) { if (resizeLabel != null) { delay(1200); resizeLabel = null } }
     LaunchedEffect(c.index, c.items) { overlay = true; poke++ }
     LaunchedEffect(item, overlay) {
@@ -558,7 +559,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
             }
         }
 
-        (resizeLabel ?: c.notice)?.let {
+        (resizeLabel ?: c.notice?.takeIf { !c.buffering })?.let {
             Text(
                 it,
                 color = Color.White, fontSize = 18.sp,

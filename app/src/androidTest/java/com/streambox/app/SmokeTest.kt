@@ -98,8 +98,7 @@ class SmokeTest {
         val pr = Repo.prefs.progressFor("t1", "movie", "100"); assertNotNull(pr); assertTrue("pos ${pr!!.pos}", pr.pos in 45_000..75_000); assertTrue(pr.dur in 115_000..125_000)
         see("Resume"); see("Start over"); shot("06_movie_resume")
         home(); see("Continue watching"); shot("07_home_continue"); tap("Hockey Movie")
-        see("Resumed at", 10000); shot("08_resumed"); d.pressBack(); Thread.sleep(800)
-        assertFalse(Watching.playing)
+        see("Resumed at", 10000); shot("08_resumed"); d.pressBack(); until("stopped on Back", 5000) { !Watching.playing }
     }
 
     @Test fun d_episodes_run_on() {
@@ -121,7 +120,7 @@ class SmokeTest {
         shot("13_live_player")
         println("CAST available=${CastManager.available}")
         if (CastManager.available) { press("Cast to a TV"); see("Looking for TVs"); shot("14_cast"); tap("Close") }
-        d.pressBack(); Thread.sleep(500); assertFalse(Watching.playing)
+        until("cast window closed") { d.findObject(By.textContains("Looking for TVs")) == null }; d.pressBack(); until("stopped on Back", 5000) { !Watching.playing }
     }
 
     @Test fun f_sleep_fires() {
