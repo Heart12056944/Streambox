@@ -1,0 +1,634 @@
+"""Streambox for PC: everything that isn't the window. Provider, guide, search, storage, recording."""
+import base64
+import gzip
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import threading
+import time
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+AGENT = "Streambox/1.0 (PC)"
+REPO = "Heart12056944/Streambox"
+
+
+def data_dir() -> Path:
+    if os.environ.get("STREAMBOX_DATA"):
+        d = Path(os.environ["STREAMBOX_DATA"])
+    elif sys.platform == "win32":
+        d = Path(os.environ.get("APPDATA", Path.home())) / "Streambox"
+    else:
+        d = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "streambox"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def video_dir() -> Path:
+    d = Path(os.environ["STREAMBOX_DATA"]) / "video" if os.environ.get("STREAMBOX_DATA") else Path.home() / "Videos" / "Streambox"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def fetch(url, timeout=30, headers=None):
+    return urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT, **(headers or {})}), timeout=timeout)
+
+
+# ---------- Words: the same rule for search and alerts as in the phone app ----------
+
+def words(text):
+    t = text.lower()
+    if not t.isascii():
+        t = "".join(c for c in unicodedata.normalize("NFD", t) if not unicodedata.combining(c))
+    return re.findall(r"[a-z0-9]+", t)
+
+
+def same_word(a, b):
+    if a == b:
+        return True
+    s, l = sorted((a, b), key=len)
+    return len(s) > 2 and l in (s + "s", s + "es")
+
+
+def title_has(title, want, typing=False):
+    """Every word has to be in the title; the last may be unfinished while typing."""
+    have = words(title)
+    return bool(want) and all(
+        any(same_word(q, w) or (typing and i == len(want) - 1 and w.startswith(q)) for w in have) for i, q in enumerate(want))
+
+
+def query_matches(query, title):
+    """An alert's query, as the phone app stores it: alternatives with |, phrases in quotes."""
+    have = words(title)
+
+    def phrase(p):
+        return any(all(same_word(q, have[at + k]) if k == len(p) - 1 else q == have[at + k] for k, q in enumerate(p))
+                   for at in range(len(have) - len(p) + 1))
+    for alt in query.split("|"):
+        parts = []
+        for quoted, plain in re.findall(r'"([^"]+)"|([^\s"]+)', alt):
+            parts += [words(quoted)] if quoted else [[w] for w in words(plain)]
+        parts = [p for p in parts if p]
+        if parts and all(phrase(p) for p in parts):
+            return True
+    return False
+
+
+def name_event(name):
+    """'NHL 02 : Dallas Stars @ Ottawa Senators' -> ('NHL 02', 'Dallas Stars @ Ottawa Senators')."""
+    m = re.match(r"^(.{1,30}?\d{1,3})\s*[:|\-–]\s*(.*)$", name.strip())
+    if not m:
+        return None
+    title = m[2].strip()
+    if title and sum(c.isalpha() for c in title) < 5:
+        return None
+    return m[1].strip(), title
+
+
+# ---------- Storage ----------
+
+class Store:
+    """One small file, using the phone app's names so its backups can be opened here."""
+
+    def __init__(self):
+        self.path = data_dir() / "settings.json"
+        self.lock = threading.RLock()
+        try:
+            self.d = json.loads(self.path.read_text("utf-8"))
+        except (OSError, ValueError):
+            self.d = {}
+
+    def get(self, key, default=None):
+        return self.d.get(key, default)
+
+    def set(self, key, value):
+        with self.lock:
+            self.d[key] = value
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps(self.d, ensure_ascii=False), "utf-8")
+            os.replace(tmp, self.path)
+
+    @property
+    def profiles(self):
+        return self.get("profiles", [])
+
+    def save_profile(self, p):
+        self.set("profiles", [x for x in self.profiles if x["id"] != p["id"]] + [p])
+
+    def favs(self, pid, kind):
+        return set(self.get(f"fav_{pid}|{kind}", []))
+
+    def toggle_fav(self, pid, kind, item):
+        self.set(f"fav_{pid}|{kind}", sorted(self.favs(pid, kind) ^ {item}))
+
+    def own(self, pid):
+        return self.get(f"own_{pid}", [])
+
+    def toggle_own(self, pid, cid, stream):
+        cats = json.loads(json.dumps(self.own(pid)))
+        for c in cats:
+            if c["id"] == cid:
+                c["channels"].remove(stream) if stream in c["channels"] else c["channels"].append(stream)
+        self.set(f"own_{pid}", cats)
+
+    def add_own(self, pid, name):
+        for c in self.own(pid):
+            if c["name"].lower() == name.strip().lower():
+                return c["id"]
+        c = {"id": "own:" + str(uuid.uuid4()), "name": name.strip(), "channels": []}
+        self.set(f"own_{pid}", self.own(pid) + [c])
+        return c["id"]
+
+    def progress(self, kind, item):
+        return self.get("progress_pc", {}).get(f"{kind}|{item}", 0)
+
+    def save_progress(self, kind, item, pos, dur):
+        p = dict(self.get("progress_pc", {}))
+        k = f"{kind}|{item}"
+        if pos < 30_000 or (dur and pos > dur * 0.95):
+            p.pop(k, None)
+        else:
+            p[k] = pos
+        self.set("progress_pc", p)
+
+    def import_backup(self, path):
+        """Opens a backup saved by the phone app. Returns the profile names."""
+        b = json.loads(Path(path).read_text("utf-8"))
+        if b.get("app") != "streambox":
+            raise ValueError("That isn't a Streambox backup file")
+        s = b.get("strings", {})
+        profiles = [{**p, "name": p.get("name", "My IPTV")} for p in json.loads(s.get("profiles", "[]"))]
+        if not profiles:
+            raise ValueError("The backup has no profiles in it")
+        self.set("profiles", profiles)
+        for k, v in s.items():
+            if k.startswith(("own_", "topics")):
+                self.set(k, json.loads(v))
+        for k, v in b.get("sets", {}).items():
+            if k.startswith("fav_"):
+                self.set(k, sorted(v))
+        return [p["name"] for p in profiles]
+
+
+# ---------- Provider ----------
+
+class ProviderError(Exception):
+    pass
+
+
+class Provider:
+    def __init__(self, p):
+        self.p = p
+        s = p["serverUrl"].strip().rstrip("/")
+        self.base = s if "://" in s else "http://" + s
+        self.cache = {}
+        self.epg_cache = {}
+
+    def call(self, action=None, **kw):
+        q = {"username": self.p["username"], "password": self.p["password"], **({"action": action} if action else {}), **kw}
+        try:
+            with fetch(f"{self.base}/player_api.php?{urllib.parse.urlencode(q)}", 60) as r:
+                return json.load(r)
+        except urllib.error.HTTPError as e:
+            raise ProviderError(f"The server returned HTTP {e.code}")
+        except ValueError:
+            raise ProviderError("The server didn't send valid data. Is this an Xtream Codes address?")
+        except OSError as e:
+            raise ProviderError(f"Couldn't reach the server ({getattr(e, 'reason', e)})")
+
+    def account(self):
+        a = self.call()
+        u = a.get("user_info") if isinstance(a, dict) else None
+        if not u or str(u.get("auth", 1)) == "0":
+            raise ProviderError("The server didn't accept that username and password")
+        return u
+
+    def list(self, action):
+        if action not in self.cache:
+            seen, out = set(), []
+            data = self.call(action)
+            for x in data if isinstance(data, list) else []:
+                k = str(x.get("stream_id") or x.get("series_id") or x.get("category_id"))
+                if k not in seen and isinstance(x, dict):
+                    seen.add(k)
+                    x["_id"] = k
+                    x["name"] = str(x.get("name") or x.get("category_name") or "")
+                    out.append(x)
+            self.cache[action] = out
+        return self.cache[action]
+
+    def epg(self, stream):
+        """[(start, end, title)] for one channel, from the server."""
+        at, got = self.epg_cache.get(stream, (0, []))
+        if time.time() - at < 1800:
+            return got
+        out = []
+        try:
+            for e in (self.call("get_short_epg", stream_id=stream, limit=30) or {}).get("epg_listings", []):
+                try:
+                    t = base64.b64decode(e.get("title", ""), validate=True).decode("utf-8")
+                except ValueError:
+                    t = e.get("title", "")
+                out.append((int(e["start_timestamp"]), int(e["stop_timestamp"]), t))
+        except (ProviderError, KeyError, ValueError, AttributeError):
+            pass
+        self.epg_cache[stream] = (time.time(), sorted(out))
+        return self.epg_cache[stream][1]
+
+    def url(self, kind, item, ext="ts"):
+        u, w = (urllib.parse.quote(self.p[k], safe="") for k in ("username", "password"))
+        return f"{self.base}/{kind}/{u}/{w}/{item}.{ext}"
+
+    def xmltv_url(self):
+        return f"{self.base}/xmltv.php?" + urllib.parse.urlencode({"username": self.p["username"], "password": self.p["password"]})
+
+
+# ---------- Guide ----------
+
+class Guide:
+    """The provider's whole TV guide for the next day and a half, kept in a file between runs."""
+
+    def __init__(self, provider):
+        self.provider = provider
+        self.path = data_dir() / f"guide_{re.sub(r'[^A-Za-z0-9-]', '', provider.p['id'])}.json.gz"
+        self.shows = {}     # channel id -> [(start, end, title)]
+        self.status = ""
+        self.busy = False
+        try:
+            with gzip.open(self.path, "rt", encoding="utf-8") as f:
+                self.shows = {k: [tuple(x) for x in v] for k, v in json.load(f).items()}
+        except (OSError, ValueError, EOFError):
+            pass
+
+    def age_hours(self):
+        return (time.time() - self.path.stat().st_mtime) / 3600 if self.path.exists() else 1e9
+
+    def refresh(self, force=False):
+        if self.busy or (not force and self.shows and self.age_hours() < 8):
+            return False
+        self.busy = True
+        self.status = "Downloading the TV guide…"
+        got, titles, n, cut = {}, {}, 0, None
+        now = time.time()
+        try:
+            with fetch(self.provider.xmltv_url(), 180) as r:
+                src = r
+                if r.headers.get("Content-Encoding") == "gzip" or r.headers.get("Content-Type", "").endswith("gzip"):
+                    src = gzip.GzipFile(fileobj=r)
+                root = None
+                try:
+                    for ev, el in ET.iterparse(src, events=("start", "end")):
+                        if root is None:
+                            root = el
+                        if ev == "end" and el.tag == "programme":
+                            n += 1
+                            if n % 5000 == 0:
+                                self.status = f"Downloading the TV guide: {n:,} listings so far"
+                            s, e = xmltv_time(el.get("start")), xmltv_time(el.get("stop"))
+                            t = (el.findtext("title") or "").strip()
+                            if t and s < now + 36 * 3600 and e > now - 3600 and e > s:
+                                got.setdefault((el.get("channel") or "").lower(), []).append((s, e, titles.setdefault(t, t)))
+                            root.clear()
+                except (ET.ParseError, OSError) as e:
+                    cut = e
+        except OSError as e:
+            cut = e
+        self.busy = False
+        if not got:
+            self.status = f"The TV guide isn't available ({cut or 'it was empty'})"
+            return False
+        self.shows = {k: sorted(set(v)) for k, v in got.items()}
+        with gzip.open(self.path, "wt", encoding="utf-8") as f:
+            json.dump(self.shows, f)
+        if cut:     # use what arrived, but fetch a full one next time
+            os.utime(self.path, (now - 9 * 3600,) * 2)
+        self.status = "The guide download was cut off, so some channels are missing" if cut else ""
+        return True
+
+    def for_channel(self, ch):
+        return self.shows.get(str(ch.get("epg_channel_id") or "").lower(), [])
+
+    def search(self, channels, text, typing=True):
+        """[(start, end, title, channel)] for every channel with a match, on now or later, soonest first."""
+        want, now = words(text), time.time()
+        if not want:
+            return []
+        known, out = {}, []
+
+        def has(t):
+            if t not in known:
+                known[t] = title_has(t, want, typing)
+            return known[t]
+        for ch in channels:
+            hits = [(s, e, t, ch) for s, e, t in self.for_channel(ch) if e > now and has(t)]
+            if not hits:
+                ev = name_event(ch["name"])
+                if ev and ev[1] and has(ev[1]):
+                    hits = [(None, None, ev[1], ch)]
+            out += hits
+        return sorted(out, key=lambda h: (h[0] is None, h[0] or 0, h[3]["name"]))
+
+
+_days = {}
+
+
+def xmltv_time(s):
+    if not s or len(s) < 14:
+        return 0
+    try:
+        d = s[:8]
+        if d not in _days:
+            _days[d] = int(datetime(int(d[:4]), int(d[4:6]), int(d[6:]), tzinfo=timezone.utc).timestamp())
+        off = s[14:].strip()
+        shift = (int(off[1:3]) * 60 + int(off[3:5])) * 60 * (-1 if off[0] == "-" else 1) if len(off) >= 5 else 0
+        return _days[d] + int(s[8:10]) * 3600 + int(s[10:12]) * 60 + int(s[12:14]) - shift
+    except ValueError:
+        return 0
+
+
+# ---------- Relay ----------
+
+class Relay:
+    """
+    The player reads everything through here, on this PC only. It reconnects live channels that drop,
+    names the app properly to the provider, and copies a channel being watched into a recording, so
+    watching and recording the same channel takes one connection rather than two.
+    """
+
+    def __init__(self):
+        self.items = {}
+        self.taps = {}      # url -> list of functions given each piece of a live channel
+        self.live = set()   # live urls being read for a player now
+        relay = self
+
+        class H(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                it = relay.items.get(self.path.strip("/").split(".")[0])
+                if not it:
+                    return self.send_error(404)
+                self.close_connection = True
+                try:
+                    relay.stream(self, it[0]) if it[1] else relay.file(self, it[0])
+                except (ConnectionError, TimeoutError):
+                    pass
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def add(self, url, live):
+        key = uuid.uuid4().hex
+        self.items[key] = (url, live, {"stop": False, "error": ""})
+        return key, f"http://127.0.0.1:{self.server.server_port}/{key}.{'ts' if live else url.rsplit('.', 1)[-1][:4]}"
+
+    def drop(self, key):
+        if key in self.items:
+            self.items.pop(key)[2]["stop"] = True
+
+    def error(self, key):
+        return self.items[key][2]["error"] if key in self.items else ""
+
+    def file(self, h, url):
+        rng = h.headers.get("Range")
+        try:
+            r = fetch(url, 30, {"Range": rng} if rng else None)
+        except urllib.error.HTTPError as e:
+            return h.send_error(e.code)
+        with r:
+            h.send_response(r.status)
+            for k in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
+                if r.headers.get(k):
+                    h.send_header(k, r.headers[k])
+            h.send_header("Connection", "close")
+            h.end_headers()
+            shutil.copyfileobj(r, h.wfile, 256 * 1024)
+
+    def stream(self, h, url):
+        state = next(i[2] for i in self.items.values() if i[0] == url and i[1])
+        h.send_response(200)
+        h.send_header("Content-Type", "video/mp2t")
+        h.send_header("Connection", "close")
+        h.end_headers()
+        self.live.add(url)
+        try:
+            for piece in live_pieces(url, lambda: state["stop"], lambda e: state.update(error=e)):
+                for t in list(self.taps.get(url, [])):
+                    t(piece)
+                h.wfile.write(piece)
+        finally:
+            self.live.discard(url)
+
+
+def live_pieces(url, stopped, trouble=lambda e: None):
+    """Endless pieces of a live channel, in whole 188-byte packets, reconnecting as needed."""
+    fails, hls, last = 0, False, -1
+    while not stopped() and fails < 12:
+        try:
+            if not hls:
+                with fetch(url, 20) as r:
+                    left, first = b"", True
+                    while not stopped():
+                        d = r.read1(64 * 1024)
+                        if not d:
+                            break
+                        if first and d[0] != 0x47:
+                            hls = True
+                            break
+                        first, fails = False, 0
+                        trouble("")
+                        d = left + d
+                        cut = len(d) - len(d) % 188
+                        left = d[cut:]
+                        if cut:
+                            yield d[:cut]
+                if hls:
+                    continue
+                raise OSError("the stream stopped")
+            # Providers that only send channels in short pieces
+            listing = url[:-3] + ".m3u8" if url.endswith(".ts") else url
+            while not stopped():
+                with fetch(listing, 20) as r:
+                    base, lines = r.url, [x.strip() for x in r.read().decode("utf-8", "replace").splitlines()]
+                variants = [(int((re.search(r"BANDWIDTH=(\d+)", l) or [0, 0])[1]), lines[i + 1]) for i, l in enumerate(lines[:-1]) if l.startswith("#EXT-X-STREAM-INF")]
+                if variants:
+                    listing = urllib.parse.urljoin(base, max(variants)[1])
+                    continue
+                parts = [l for l in lines if l and not l.startswith("#")]
+                if not parts:
+                    raise OSError("empty playlist")
+                head = {l.split(":")[0]: l.split(":", 1)[1] for l in lines if l.startswith("#EXT-X-") and ":" in l}
+                seq = int(head.get("#EXT-X-MEDIA-SEQUENCE", 0))
+                if last >= seq + len(parts) or last < 0:
+                    last = seq + max(len(parts) - 3, 0) - 1
+                for i, p in enumerate(parts):
+                    if seq + i <= last or stopped():
+                        continue
+                    with fetch(urllib.parse.urljoin(base, p), 20) as r:
+                        d = r.read()
+                    last, fails = seq + i, 0
+                    trouble("")
+                    yield d[:len(d) - len(d) % 188]
+                time.sleep(min(max(float(head.get("#EXT-X-TARGETDURATION", 6)), 2), 10) / 2)
+        except (OSError, ValueError) as e:
+            fails += 1
+            code = getattr(e, "code", None)
+            trouble("The provider refused the stream. Your account may have reached its connection limit." if code in (401, 403)
+                    else f"The provider returned HTTP {code}" if code else f"Reconnecting: {e}")
+            if fails == 3:
+                hls = not hls
+            for _ in range(min(fails, 8) * 4):
+                if stopped():
+                    return
+                time.sleep(0.25)
+
+
+# ---------- Recording ----------
+
+class Recorder:
+    """Recordings, now or at a set time while the app is open."""
+
+    def __init__(self, store, relay, provider_for):
+        self.store, self.relay, self.provider_for = store, relay, provider_for
+        self.running = {}
+        now = time.time()
+        for r in self.all():
+            if r["status"] == "recording":
+                self.update(r["id"], status="done" if Path(r["path"]).exists() and Path(r["path"]).stat().st_size > 50_000 else "failed")
+            elif r["status"] == "scheduled" and r["end"] < now:
+                self.update(r["id"], status="failed", error="Streambox wasn't open at the time")
+
+    def all(self):
+        return self.store.get("recordings_pc", [])
+
+    def find(self, rid):
+        return next((r for r in self.all() if r["id"] == rid), None)
+
+    def update(self, rid, **kw):
+        with self.store.lock:
+            self.store.set("recordings_pc", [{**r, **kw} if r["id"] == rid else r for r in self.all()])
+
+    def add(self, pid, ch, title, start, end):
+        safe = re.sub(r"[^A-Za-z0-9 ._-]", "", title).strip()[:60] or "recording"
+        rid = uuid.uuid4().hex
+        r = {"id": rid, "pid": pid, "stream": ch["_id"], "channel": ch["name"], "title": title, "start": int(start), "end": int(end), "status": "scheduled",
+             "path": str(video_dir() / f"{safe} {datetime.fromtimestamp(start):%Y-%m-%d %H%M} {rid[:3]}.ts"), "bytes": 0, "error": ""}
+        with self.store.lock:
+            self.store.set("recordings_pc", self.all() + [r])
+        self.tick()
+        return rid
+
+    def tick(self):
+        now = time.time()
+        for r in self.all():
+            if r["status"] == "scheduled" and r["start"] <= now < r["end"] and r["id"] not in self.running:
+                stop = threading.Event()
+                self.running[r["id"]] = stop
+                self.update(r["id"], status="recording")
+                threading.Thread(target=self.run, args=(r, stop), daemon=True).start()
+
+    def stop(self, rid):
+        if rid in self.running:
+            self.running[rid].set()
+
+    def remove(self, rid):
+        r = self.find(rid)
+        self.stop(rid)
+        with self.store.lock:
+            self.store.set("recordings_pc", [x for x in self.all() if x["id"] != rid])
+        if r:
+            def gone():
+                for _ in range(40):
+                    try:
+                        Path(r["path"]).unlink(missing_ok=True)
+                        return
+                    except OSError:     # Windows, while it's still being written
+                        time.sleep(0.25)
+            threading.Thread(target=gone, daemon=True).start()
+
+    def run(self, r, stop):
+        p = self.provider_for(r["pid"])
+        why, size, noted = "", 0, time.time()
+        if not p:
+            self.update(r["id"], status="failed", error="Its profile was deleted")
+            return
+        url = p.url("live", r["stream"])
+
+        def over():
+            return stop.is_set() or time.time() >= r["end"] or self.find(r["id"]) is None
+        try:
+            with open(r["path"], "ab") as f:
+                import queue
+                q = queue.Queue(maxsize=2000)
+
+                def tap(d):
+                    try:
+                        q.put_nowait(d)
+                    except queue.Full:
+                        pass
+                self.relay.taps.setdefault(url, []).append(tap)
+
+                def pieces():
+                    while not over():
+                        if url in self.relay.live:      # someone is watching it: take a copy
+                            try:
+                                yield q.get(timeout=1)
+                            except queue.Empty:
+                                pass
+                        else:
+                            yield from live_pieces(url, lambda: over() or url in self.relay.live, lambda e: e != (self.find(r["id"]) or {}).get("error") and self.update(r["id"], error=e))
+                            time.sleep(0.2)
+                try:
+                    for d in pieces():
+                        f.write(d)
+                        size += len(d)
+                        if time.time() - noted > 2:
+                            noted = time.time()
+                            self.update(r["id"], bytes=size)
+                            if shutil.disk_usage(Path(r["path"]).parent).free < 500_000_000:
+                                why = "Stopped early: the disk is nearly full"
+                                break
+                finally:
+                    self.relay.taps[url].remove(tap)
+        except OSError as e:
+            why = str(e)
+        self.running.pop(r["id"], None)
+        ok = size > 50_000
+        self.update(r["id"], status="done" if ok else "failed", bytes=size, error=why or ("" if ok else (self.find(r["id"]) or {}).get("error") or "Nothing came through on that channel"))
+
+
+# ---------- Updates ----------
+
+def newest_build():
+    """The web address of the newest release ends in its name, such as build-27."""
+    req = urllib.request.Request(f"https://github.com/{REPO}/releases/latest", method="HEAD", headers={"User-Agent": AGENT})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        m = re.search(r"build-(\d+)$", r.url)
+        return int(m[1]) if m else 0
+
+
+def download_update(progress=lambda f: None):
+    name = "Streambox-Windows-Setup.exe" if sys.platform == "win32" else "Streambox-Linux.AppImage"
+    to = Path(tempfile.mkdtemp(prefix="streambox-")) / name
+    with fetch(f"https://github.com/{REPO}/releases/latest/download/{name}", 60) as r, open(to, "wb") as f:
+        total, done = int(r.headers.get("Content-Length") or 0), 0
+        while d := r.read(256 * 1024):
+            f.write(d)
+            done += len(d)
+            progress(done / total if total else 0)
+    if total and done != total:
+        raise OSError("the connection dropped")
+    return to

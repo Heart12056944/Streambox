@@ -1,0 +1,74 @@
+"""Drives the real window against the pretend provider in smoke/server.py. Run from the repo's top folder."""
+import json, os, sys, tempfile, time
+from pathlib import Path
+os.environ["STREAMBOX_DATA"] = tempfile.mkdtemp()
+sys.path.insert(0, str(Path(__file__).parent))
+import app, core
+from PySide6.QtCore import Qt, QPoint
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+SHOTS = Path(os.environ.get("SHOTS", tempfile.mkdtemp())); SHOTS.mkdir(exist_ok=True)
+BASE = "http://127.0.0.1:8765"
+
+def until(what, f, secs=25):
+    end = time.time() + secs
+    while time.time() < end:
+        QTest.qWait(50)
+        if f(): return
+    shot("FAIL"); raise AssertionError("timed out: " + what)
+def shot(n):
+    QTest.qWait(300); w.screen().grabWindow(0).save(str(SHOTS / f"{n}.png"))
+def titles(v): return [r.title for r in v.m.rows]
+
+# ----- rules -----
+t = "2027 IIHF World Junior Championship : Canada vs. Sweden"
+assert core.title_has(t, core.words("world juniors")) and core.title_has(t, core.words("world jun"), True) and not core.title_has(t, core.words("world jun"))
+assert not core.title_has("Sunday Hockey", ["sun"]) and core.words("Montréal: Tiger-Cats") == ["montreal", "tiger", "cats"]
+assert core.query_matches('"los angeles kings"|NHL Kings', "Los Angeles Kings at Vancouver") and not core.query_matches('"los angeles kings"', "Sacramento Kings at Los Angeles Lakers")
+assert core.name_event("NHL 02 : Dallas Stars @ Ottawa Senators") == ("NHL 02", "Dallas Stars @ Ottawa Senators") and core.name_event("NHL 14 :") == ("NHL 14", "") and core.name_event("TSN 4") is None and core.name_event("Sports 1 : FHD") is None
+assert core.xmltv_time("20261225180000 +0100") == 1798218000 and core.xmltv_time("20261225180000") == 1798221600
+# ----- a phone backup opens -----
+prof = {"id": "t1", "name": "Test TV", "serverUrl": BASE, "username": "u", "password": "p", "isDefault": True}
+b = Path(tempfile.mkdtemp()) / "b.json"
+b.write_text(json.dumps({"app": "streambox", "created": 1, "strings": {"profiles": json.dumps([prof]), "own_t1": json.dumps([{"id": "own:x", "name": "Hockey", "channels": ["3", "1"]}]),
+    "topics": json.dumps([{"id": "a", "label": "Canucks", "query": "Vancouver Canucks", "enabled": True}])}, "sets": {"fav_t1|live": ["2"]}, "bools": {}}))
+assert core.Store().import_backup(b) == ["Test TV"]
+
+q = QApplication(sys.argv); w = app.App(); w.show(); w.newer = 0
+until("channels", lambda: len(w.channels) == 12); until("guide", lambda: w.guide.shows and not w.guide.busy); until("listings in the list", lambda: "No guide" not in w.live.m.rows[0].sub)
+assert any("Hockey (2)" in x for x in titles(w.cats)), titles(w.cats); shot("01_live")
+w.pick_cat("own:x"); assert titles(w.live) == ["Hockey Channel 3", "Hockey Channel 1"]
+w.filter.setText("world juniors"); until("find in category", lambda: w.live.m.rows and "World Junior" in w.live.m.rows[0].sub); w.pick_cat("all")
+w.swap_view(); shot("02_guide"); w.swap_view()
+w.go("search"); w.query.setText("world juniors"); until("search", lambda: len(w.found.m.rows) > 8); assert all("World Junior" in r.title for r in w.found.m.rows)
+assert {r.data[1][3]["_id"] for r in w.found.m.rows} == {str(i) for i in range(1, 9)}, "every channel"; shot("03_search")
+w.query.setText("boston"); until("game in a channel name", lambda: [r.title for r in w.found.m.rows][:1] == ["Columbus Blue Jackets @ Boston Bruins"])
+w.go("alerts"); until("alerts", lambda: len(w.coming.m.rows) > 5); assert all("Canucks" in r.title for r in w.coming.m.rows); w.add_topic("world juniors"); until("more", lambda: any("Junior" in r.title for r in w.coming.m.rows)); shot("04_alerts")
+# ----- live playback, recording the same channel over one connection -----
+ch = {c["_id"]: c for c in w.channels}; s = w.player.screen
+w.play_channel(ch["5"]); until("live plays", lambda: s.playing); shot("05_player"); frame = w.player.screen.video.videoSink().videoFrame(); assert frame.isValid() and frame.width() == 640, "picture"
+now = time.time(); a = w.recorder.add("t1", ch["5"], "Big Game", now, now + 12); w.recorder.tick(); until("recording", lambda: (w.recorder.find(a) or {}).get("bytes", 0) > 0); assert s.playing
+st = json.load(core.fetch(BASE + "/stats")); assert st.get("live", {}).get("5", 1) <= 1, st
+w.player.step(1); until("next channel", lambda: s.playing and w.player.item["id"] == "6"); assert w.player.before["id"] == "5"; w.player.flip(); until("back", lambda: s.playing and w.player.item["id"] == "5")
+until("recorded", lambda: w.recorder.find(a)["status"] == "done"); r = w.recorder.find(a); assert not r["error"] and Path(r["path"]).stat().st_size % 188 == 0, r
+w.go("rec"); shot("06_recordings"); w.play_file([{"kind": "file", "id": a, "name": "Big Game", "url": r["path"]}], 0); until("recording plays", lambda: s.playing); w.close_player()
+# a channel nobody is watching, and stopping early
+c = w.recorder.add("t1", ch["3"], "Other", time.time(), time.time() + 3600); until("alone", lambda: w.recorder.find(c)["bytes"] > 60_000); w.recorder.stop(c); until("kept", lambda: w.recorder.find(c)["status"] == "done"); w.recorder.remove(c); until("deleted", lambda: not list(core.video_dir().glob("Other*")))
+# ----- movies and series -----
+w.go("movie"); mv = w.nav["movie"][1]; until("movies", lambda: len(mv.rows.m.rows) == 4); shot("07_movies")
+w.open_details("movie", next(x for x in mv.items if x["name"] == "Hockey Movie")); shot("08_movie")
+w.play_file([{"kind": "movie", "id": "100", "name": "Hockey Movie", "url": w.provider.url("movie", "100", "mp4")}], 0); until("movie", lambda: s.playing); s.player.setPosition(70_000); until("skipped", lambda: s.player.position() > 69_000 and s.playing); QTest.qWait(600); w.close_player()
+assert w.store.progress("movie", "100") >= 69_000
+w.play_file([{"kind": "movie", "id": "100", "name": "Hockey Movie", "url": w.provider.url("movie", "100", "mp4")}], 0); until("resumed", lambda: s.playing and s.player.position() > 68_000); w.close_player()
+w.go("series"); se = w.nav["series"][1]; until("series", lambda: len(se.rows.m.rows) == 1); w.open_details("series", se.items[0]); QTest.qWait(1500); shot("09_series")
+# ----- multiscreen -----
+for n in (2, 3, 4):
+    w.show_player(w.multi); w.multi.play([ch[str(i)] for i in range(1, n + 1)]); until(f"{n} at once", lambda: all(x.playing for x in w.multi.screens)); shot(f"1{n}_multi")
+g = [x.geometry() for x in w.multi.screens]; assert g[0].top() == g[1].top() and g[2].top() > g[0].top()
+w.multi.hear(2); assert [x.sound.isMuted() for x in w.multi.screens] == [True, True, False, True]
+w.toggle_full(); QTest.qWait(3600); assert not w.multi.bar.isVisible(); w.escape(); QTest.qWait(300); assert w.multi.bar.isVisible(); w.escape(); assert w.pages.currentWidget() not in (w.multi, w.player)
+d = app.MultiDialog(w, []); d.tick(ch["2"]); assert not d.ok.isEnabled(); d.tick(ch["4"]); assert d.ok.isEnabled(); d.show(); QTest.qWait(200); d.grab().save(str(SHOTS / "20_pick.png")); d.close()
+w.go("settings"); shot("21_settings"); l = app.LoginDialog(w); l.server.setText("http://127.0.0.1:1"); l.user.setText("u"); l.word.setText("p"); l.check(); until("bad login explained", lambda: "reach" in l.msg.text())
+assert core.newest_build() > 20
+w.sure = True; w.close(); print("ALL PASSED"); sys.stdout.flush(); os._exit(0)

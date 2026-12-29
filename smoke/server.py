@@ -36,7 +36,7 @@ class H(BaseHTTPRequestHandler):
             if p=='/reset': S.update(max=0,log=[]); return self.out(b'{}')
             m=re.match(r'/live/u/p/(\d+)\.m3u8',p)
             if m: return self.out(open(f'{M}/live.m3u8','rb').read(),'application/x-mpegURL')
-            m=re.match(r'/live/u/p/5\.ts$',p)
+            m=re.match(r'/live/u/p/\d+\.ts$' if os.environ.get('ALLTS') else r'/live/u/p/5\.ts$',p)
             if m: # one endless stream, cut off the first time
                 d=b''.join(open(f'{M}/seg{i:03d}.ts','rb').read() for i in range(12)); cut='rec' not in S['dropped']; S['dropped'].append('rec')
                 self.send_response(200); self.send_header('Content-Type','video/mp2t'); self.send_header('Connection','close'); self.end_headers(); self.close_connection=True

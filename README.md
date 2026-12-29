@@ -32,6 +32,13 @@ Easiest: turn on *ADB debugging* in the Fire TV's developer options, then in Str
 Remote, while something plays: OK shows the controls, up/down changes channel, left/right skips in a movie,
 ☰ opens presets, Back leaves. Everywhere else, ☰ opens search and ⏯ adds what you're on to favourites (or saves an alert, for an upcoming show).
 
+## Windows and Linux
+
+- **Windows 10/11:** https://github.com/Heart12056944/Streambox/releases/latest/download/Streambox-Windows-Setup.exe
+- **Linux:** https://github.com/Heart12056944/Streambox/releases/latest/download/Streambox-Linux.AppImage (mark it executable, then open it)
+
+The code is in `desktop/` (Python and Qt). `desktop/test_app.py` runs the real window against `smoke/server.py`.
+
 ## Playing on the TV from a phone
 
 Open Streambox on the TV, press the cast button in Streambox on the phone and pick the TV. The first time, type

@@ -53,6 +53,68 @@ jobs:
           name: Streambox-apk
           path: Streambox*.apk
 
+  pc:
+    strategy:
+      matrix:
+        os: [ windows-latest, ubuntu-22.04 ]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q >/dev/null
+          sudo apt-get install -yq xvfb libegl1 libgl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libxcb-image0 libpulse0 libpulse-mainloop-glib0 libdbus-1-3 libnss3 >/dev/null
+      - name: Package
+        shell: bash
+        run: |
+          pip install -q PySide6-Essentials==6.8.3 PySide6-Addons==6.8.3 pyinstaller certifi
+          echo "BUILD = ${{ github.run_number }}" > desktop/version.py
+          DATA="desktop/icon.png$([ "$RUNNER_OS" = Windows ] && echo ';' || echo ':')."
+          pyinstaller -y --noconsole --name Streambox --icon desktop/icon.ico --add-data "$DATA" --paths desktop \
+            --hidden-import version --exclude-module tkinter --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick desktop/app.py
+          du -sh dist/Streambox
+      - name: Installer (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          choco list innosetup | grep -qi innosetup || choco install innosetup -y --no-progress
+          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "//DBuild=${{ github.run_number }}" desktop/installer.iss
+      - name: Install it and start it (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $p = Start-Process ./Streambox-Windows-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait -PassThru; if ($p.ExitCode) { exit 1 }
+          $env:STREAMBOX_DATA = "$env:RUNNER_TEMP/sb"
+          $a = Start-Process "$env:LOCALAPPDATA/Programs/Streambox/Streambox.exe" -ArgumentList '--smoke' -PassThru; if (-not $a.WaitForExit(60000)) { "still running"; $a.Kill(); exit 1 }
+          "exit $($a.ExitCode)"; if ($a.ExitCode) { exit 1 }
+          if (-not (Test-Path "$env:STREAMBOX_DATA/ok.txt")) { "it didn't open"; exit 1 }
+      - name: AppImage (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p A && cp -r dist/Streambox/* A/ && cp desktop/icon.png A/streambox.png
+          printf '[Desktop Entry]\nType=Application\nName=Streambox\nExec=Streambox\nIcon=streambox\nCategories=AudioVideo;Video;Player;\n' > A/streambox.desktop
+          printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/Streambox" "$@"\n' > A/AppRun; chmod +x A/AppRun
+          curl -sSLo tool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage; chmod +x tool
+          ARCH=x86_64 ./tool --appimage-extract-and-run A Streambox-Linux.AppImage >/dev/null
+          STREAMBOX_DATA=/tmp/sb timeout 60 xvfb-run -a ./Streambox-Linux.AppImage --appimage-extract-and-run --smoke; test -f /tmp/sb/ok.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pc-${{ matrix.os }}
+          retention-days: 5
+          path: |
+            Streambox-Windows-Setup.exe
+            Streambox-Linux.AppImage
+
+  release:
+    needs: [ build, pc ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { merge-multiple: true }
+
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
@@ -61,7 +123,11 @@ jobs:
           body: |
             Built from ${{ github.sha }}.
             **Streambox-phone.apk** is for phones and tablets. **Streambox.apk** is for Fire TV and other TVs.
+            **Streambox-Windows-Setup.exe** and **Streambox-Linux.AppImage** are for PCs.
+          fail_on_unmatched_files: true
           files: |
             Streambox.apk
             Streambox-phone.apk
+            Streambox-Windows-Setup.exe
+            Streambox-Linux.AppImage
           make_latest: true
