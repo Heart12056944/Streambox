@@ -113,8 +113,9 @@ class Screen(val key: Int, channel: Preset?) {
     var player by mutableStateOf<ExoPlayer?>(null)
     var error by mutableStateOf<String?>(null)
     var buffering by mutableStateOf(false)
-    /** What takes this place over later. */
-    var next by mutableStateOf<NextShow?>(null)
+    /** What takes this place over later, soonest first. */
+    var queue by mutableStateOf<List<NextShow>>(emptyList())
+    val next get() = queue.firstOrNull()
     var since = 0L
     val used get() = channel != null || next != null
 }
@@ -130,9 +131,9 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
         private set
     private var running = false
 
-    init { screens.forEachIndexed { i, s -> s.next = setup.next.getOrNull(i); s.since = setup.since.getOrElse(i) { 0L } } }
+    init { screens.forEachIndexed { i, s -> s.queue = setup.queue(i); s.since = setup.since.getOrElse(i) { 0L } } }
 
-    val setup get() = MultiSetup(screens.map { it.channel }, sound, big, screens.map { it.next }, screens.map { it.since })
+    val setup get() = MultiSetup(screens.map { it.channel }, sound, big, since = screens.map { it.since }).withQueues(screens.map { it.queue })
     private fun save() { if (screens.any { it.used }) Repo.prefs.saveMulti(pid, setup) }
 
     /** Changes to [to], keeping every channel that's already playing. */
@@ -144,7 +145,7 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
         val fill = ArrayList<Screen>()
         val now = to.channels.mapIndexed { i, ch ->
             val s = kept[i] ?: (old.getOrNull(i)?.takeIf { it in spare } ?: Screen(nextKey++, null)).also { spare.remove(it); fill += it; if (it.channel != null) close(it); it.channel = ch }
-            s.next = to.next.getOrNull(i)
+            s.queue = to.queue(i)
             s.since = to.since.getOrElse(i) { 0L }
             s
         }
@@ -163,18 +164,21 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
         val at = System.currentTimeMillis()
         val was = picks.map { p -> if (p.show == null) screens.firstOrNull { it.channel?.id == p.ch.id } else screens.firstOrNull { it.next == p.show } }
         become(MultiSetup(
-            picks.map { if (it.show == null) it.ch else null }, sound, null,
-            picks.mapIndexed { i, p -> p.show ?: was[i]?.next }, was.map { it?.since ?: at },
-        ))
+            picks.map { if (it.show == null) it.ch else null }, sound, null, since = was.map { it?.since ?: at },
+        ).withQueues(picks.mapIndexed { i, p -> was[i]?.queue ?: listOfNotNull(p.show) }))
     }
 
-    /** Puts [ch] in place [i] now, or when [show] starts. */
+    /** Puts [ch] in place [i] now, or queues [show] there. */
     fun put(i: Int, ch: Preset, show: NextShow?) {
         become(setup.put(i, ch, show))
         if (show == null) Repo.prefs.addRecent(pid, RecentItem("live", ch.id, ch.name, ch.icon))
     }
 
-    fun cancelNext(i: Int) { screens[i].next = null; save() }
+    fun unqueue(i: Int, show: NextShow) {
+        val s = screens.getOrNull(i) ?: return
+        s.queue -= show
+        if (!s.used && screens.size > 2) remove(i) else save()
+    }
 
     /** Switches any place whose programme has started. */
     fun due() { val now = nowSec(); if (screens.any { s -> s.next.let { it != null && it.start <= now } }) become(setup.due(now)) }
@@ -327,6 +331,8 @@ private fun MultiSetup.picks(): List<Pick> = channels.indices.mapNotNull { i -> 
 private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) -> Unit, onSend: () -> Unit) {
     var menu by remember { mutableStateOf<Int?>(null) }
     var picking by remember { mutableStateOf<Int?>(null) }
+    var queue by remember { mutableStateOf<Int?>(null) }
+    var queueing by remember { mutableStateOf<Int?>(null) }
     var poke by remember { mutableIntStateOf(0) }
     var names by remember { mutableStateOf(true) }
     var guide by remember { mutableStateOf(false) }
@@ -403,11 +409,11 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
             title = { Text(s.channel?.name ?: s.next?.title ?: "Screen ${i + 1}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column {
-                    s.next?.let { x -> Text("At ${fmtTime(x.start)}: ${x.title} on ${x.channel.name}", color = Pal.Blue, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 6.dp)) }
+                    s.next?.let { x -> Text("Next, at ${fmtTime(x.start)}: ${x.title} on ${x.channel.name}", color = Pal.Blue, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 6.dp)) }
                     if (i != c.sound && s.channel != null) MenuRow("Listen to this one") { pick { c.hear(i) } }
                     if (s.channel != null) MenuRow("Watch full screen", Modifier.tvFocus(rows, "full", first = true)) { pick { onFull(i) } }
                     MenuRow("TV guide", Modifier.tvFocus(rows, "guide", first = s.channel == null)) { pick { target = i; guide = true } }
-                    if (s.next != null) MenuRow("Don't switch at ${fmtTime(s.next!!.start)}") { pick { if (s.channel == null) c.remove(i) else c.cancelNext(i) } }
+                    MenuRow(if (s.queue.isEmpty()) "Queue a program for this place" else "Queue (${s.queue.size})") { pick { if (s.queue.isEmpty()) queueing = i else queue = i } }
                     MenuRow("Choose channels") { pick(onChoose) }
                     MenuRow("Swap just this channel") { pick { picking = i } }
                     if (c.big == i) MenuRow("Make all the same size") { pick { c.makeBig(null) } }
@@ -421,6 +427,13 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
         )
     }
 
+    queue?.let { i -> QueueDialog(c, i, onAdd = { queue = null; queueing = i }) { queue = null } }
+    queueing?.let { i ->
+        ChannelPicker(c.pid, onDismiss = { queueing = null }, queue = true, onShow = { h ->
+            queueing = null
+            laterShow(h.channel, h.entry())?.let { if (i <= c.screens.lastIndex) { c.put(i, h.channel.preset(), it); queue = i } }
+        }) { }
+    }
     picking?.let { i ->
         ChannelPicker(c.pid, onDismiss = { picking = null }, onShow = { h ->
             picking = null
@@ -480,7 +493,7 @@ private fun Tile(s: Screen, heard: Boolean, names: Boolean, chosen: Boolean, mod
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (heard) { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = Pal.Blue, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)) }
-            Text(label + (s.next?.let { " · ${fmtTime(it.start)} ${it.title}" } ?: ""), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label + (s.next?.let { " · next ${fmtTime(it.start)} ${it.title}" + if (s.queue.size > 1) " +${s.queue.size - 1}" else "" } ?: ""), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (chosen || focused && Tv.on) Box(Modifier.matchParentSize().border(3.dp, Pal.Yellow))
         else if (heard && names && s.channel != null) Box(Modifier.matchParentSize().border(1.dp, Pal.Blue))

@@ -296,7 +296,7 @@ class TvTest {
         see("Starts at"); Thread.sleep(800); shot("t73_waiting")
         // It starts: the place switches by itself
         main { c.put(2, Preset("3", "Hockey Channel 3"), NextShow(Preset("3", "Hockey Channel 3"), "Soon", nowSec() + 3, nowSec() + 900)) }
-        until("switched", 12000) { c.screens[2].channel?.id == "3" && c.screens[2].next == null }; until("three playing") { c.screens.all { it.player?.isPlayingNow() == true } }
+        until("switched", 12000) { c.screens[2].channel?.id == "3" && c.screens[2].queue.none { it.title == "Soon" } }; until("three playing") { c.screens.all { it.player?.isPlayingNow() == true } }
         // The guide, with the pictures still playing
         go("Hockey Channel 2"); key(FF); see("Choosing for place 2"); until("remote is in the guide", 8000) { (focus()?.top ?: 0) > d.displayHeight * 0.4 }; Thread.sleep(1500); shot("t74_multi_guide")
         until("still playing", 8000) { c.screens.all { it.player?.isPlayingNow() == true } }

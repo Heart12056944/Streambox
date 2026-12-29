@@ -148,7 +148,7 @@ private fun PresetButton(number: Int, preset: Preset?, active: Boolean, modifier
 
 /** Search across every live channel in the profile and pick one. */
 @Composable
-fun ChannelPicker(pid: String, onDismiss: () -> Unit, onShow: ((com.streambox.app.ui.ShowHit) -> Unit)? = null, onPick: (LiveStream) -> Unit) {
+fun ChannelPicker(pid: String, onDismiss: () -> Unit, onShow: ((com.streambox.app.ui.ShowHit) -> Unit)? = null, queue: Boolean = false, onPick: (LiveStream) -> Unit) {
     val mem = rememberFocusMemory()
     val client = remember(pid) { Repo.client(pid) }
     val all by produceState(emptyList<LiveStream>(), client) {
@@ -157,8 +157,9 @@ fun ChannelPicker(pid: String, onDismiss: () -> Unit, onShow: ((com.streambox.ap
         value = runCatching { client?.liveStreams() ?: emptyList() }.getOrDefault(emptyList()).sortedBy { if (it.id in favs) 0 else 1 }
     }
     var query by remember { mutableStateOf("") }
-    var programs by remember { mutableStateOf(false) }
-    val hits = if (programs) rememberShowHits(pid, all, query) else null
+    var programs by remember { mutableStateOf(queue) }
+    val found = if (programs) rememberShowHits(pid, all, query) else null
+    val hits = if (queue) found?.filter { it.timed && it.start > com.streambox.app.data.nowSec() } else found // only what hasn't started can wait
     val shown = remember(all, query) {
         val q = query.trim()
         (if (q.isEmpty()) all else all.filter { it.name.contains(q, ignoreCase = true) }).take(300)
@@ -167,8 +168,8 @@ fun ChannelPicker(pid: String, onDismiss: () -> Unit, onShow: ((com.streambox.ap
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF1C1C1C), modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp)) {
             Column(Modifier.padding(16.dp)) {
-                Text(if (onShow != null) "Choose a channel or program" else "Choose a channel", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                if (onShow != null) SearchTabs(programs) { programs = it }
+                Text(if (queue) "Queue a program" else if (onShow != null) "Choose a channel or program" else "Choose a channel", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                if (onShow != null && !queue) SearchTabs(programs) { programs = it }
                 Spacer(Modifier.height(10.dp))
                 BasicTextField(
                     value = query,

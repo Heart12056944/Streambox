@@ -183,7 +183,7 @@ class Store:
 # ---------- Provider ----------
 
 # ---------- Multiscreen places ----------
-# A place is {"ch": channel id or None, "next": {"ch", "title", "start", "end"} or None, "since": when it last changed}
+# A place is {"ch": channel id or None, "next": {"ch", "title", "start", "end"} or None, "more": [what is queued after that], "since": when it last changed}
 
 MOST = 4
 
@@ -192,7 +192,7 @@ def places_from(saved):
     """What was saved, or the plain list of channels that earlier versions saved."""
     if isinstance(saved, list):
         saved = {"places": [{"ch": c} for c in saved]}
-    return [{"ch": x.get("ch"), "next": x.get("next"), "since": x.get("since", 0)} for x in (saved or {}).get("places", [])][:MOST]
+    return [{"ch": x.get("ch"), "next": x.get("next"), "more": x.get("more") or [], "since": x.get("since", 0)} for x in (saved or {}).get("places", [])][:MOST]
 
 
 def free_place(places):
@@ -203,33 +203,44 @@ def free_place(places):
     return len(places) if len(places) < MOST else min(range(len(places)), key=lambda i: places[i]["since"])
 
 
+def queue_of(place):
+    """Everything queued for a place, soonest first."""
+    return ([place["next"]] if place["next"] else []) + place.get("more", [])
+
+
+def with_queue(place, q):
+    return {**place, "next": q[0] if q else None, "more": q[1:]}
+
+
 def put_place(places, i, ch, show=None, at=None):
-    """Puts a channel in place i now, or when show starts. A channel that's already showing trades places."""
+    """Puts a channel in place i now, or queues show there. A channel that's already showing trades places. A place keeps its queue."""
     out = [dict(x) for x in places]
     while len(out) <= i:
-        out.append({"ch": None, "next": None, "since": 0})
+        out.append({"ch": None, "next": None, "more": [], "since": 0})
     if show:
-        out[i]["next"] = {"ch": ch, "title": show[2], "start": show[0], "end": show[1]}
+        n = {"ch": ch, "title": show[2], "start": show[0], "end": show[1]}
+        out[i] = with_queue(out[i], sorted([x for x in queue_of(out[i]) if x["start"] != n["start"]] + [n], key=lambda x: x["start"]))
     else:
         was = next((k for k, x in enumerate(out) if x["ch"] == ch), None)
         if was is not None and was != i:
-            out[was] = dict(out[i])
-        out[i] = {"ch": ch, "next": None, "since": 0}
+            out[was].update(ch=out[i]["ch"], since=out[i]["since"])
+        out[i]["ch"] = ch
     out[i]["since"] = at or time.time()
     return out
 
 
 def due_places(places, now=None):
-    """Switches places whose programme has started, and forgets any that are already over."""
-    now, out = now or time.time(), places
-    for i, x in enumerate(places):
-        n = x["next"]
-        if n and n["start"] <= now:
-            if n["end"] > now and all(o["ch"] != n["ch"] for o in out):
-                out = put_place(out, i, n["ch"])
-            else:
-                out = [{**o, "next": None} if k == i else o for k, o in enumerate(out)]
-    return [x for x in out if x["ch"] or x["next"]] if out is not places else places
+    """Switches places whose next programme has started, and forgets any that are already over."""
+    now, out = now or time.time(), [dict(x) for x in places]
+    if not any(x["next"] and x["next"]["start"] <= now for x in places):
+        return places
+    for i, x in enumerate(out):
+        q = queue_of(x)
+        started = [n for n in q if n["start"] <= now < n["end"]]
+        if started and all(o["ch"] != started[-1]["ch"] for o in out):
+            x.update(ch=started[-1]["ch"], since=time.time())
+        out[i] = with_queue(x, [n for n in q if n["start"] > now])
+    return [x for x in out if x["ch"] or x["next"]]
 
 
 class ProviderError(Exception):

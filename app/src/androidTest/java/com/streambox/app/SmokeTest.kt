@@ -216,6 +216,12 @@ class SmokeTest {
         assertEquals(2, s.free()); s = s.put(2, Preset("3", "C"), null, 3).put(3, Preset("4", "D"), null, 4); assertEquals(0, s.free()); s = s.put(0, Preset("5", "E"), null, 5); assertEquals(1, s.free())
         assertEquals(listOf("3", "2", "5", "4"), s.put(2, Preset("5", "E"), null, 6).channels.map { it!!.id })
         val w = s.put(1, a, NextShow(a, "Game", 100, 200), 7); assertEquals("2", w.channels[1]!!.id); assertEquals(w, w.due(99)); assertEquals("1", w.due(100).channels[1]!!.id); w.due(300).let { assertEquals("2", it.channels[1]!!.id); assertNull(it.next[1]) }
+        // A queue: kept in order, one at a time, whatever is showing in that place meanwhile
+        val g1 = NextShow(Preset("8", "H"), "First", 100, 200); val g2 = NextShow(Preset("9", "I"), "Second", 200, 300); val g3 = NextShow(Preset("7", "J"), "Third", 300, 400)
+        var qd = s.put(1, g3.channel, g3).put(1, g1.channel, g1).put(1, g2.channel, g2); assertEquals(listOf(g1, g2, g3), qd.queue(1)); assertEquals(qd, qd.due(99)); assertEquals(listOf(g1, g2, g3), qd.put(1, Preset("6", "K"), null).queue(1))
+        assertEquals(listOf(g1, g3), qd.unqueue(1, g2).queue(1)); qd.due(250).let { assertEquals("9", it.channels[1]!!.id); assertEquals(listOf(g3), it.queue(1)) }
+        qd = qd.due(100); assertEquals("8", qd.channels[1]!!.id); assertEquals(listOf(g2, g3), qd.queue(1)); qd = qd.due(200).due(300); assertEquals("7", qd.channels[1]!!.id); assertTrue(qd.queue(1).isEmpty()); assertEquals("5", qd.channels[0]!!.id)
+        assertEquals(1, kotlinx.serialization.json.Json.decodeFromString(MultiSetup.serializer(), """{"channels":[null,null],"next":[{"channel":{"id":"1","name":"A"},"title":"T","start":5,"end":9},null]}""").queue(0).size)
         assertEquals(1, MultiSetup().put(0, a, NextShow(a, "Game", 100, 200), 1).free())
         Repo.prefs.saveMulti("t1", MultiSetup()); Repo.prefs.setMultiCategory("t1", "1"); Repo.prefs.liveLayout = "guide"
         home(); tap("LIVE TV"); tap("Multiscreen"); see("Tick 2 to 4 channels"); tapExact("Programs"); see("Type a team"); type("world juniors"); see("On now"); shot("60_programs")
@@ -230,7 +236,12 @@ class SmokeTest {
         // Hold a program down for its menu
         d.findObjects(By.textContains("The Office")).first { it.visibleBounds.height() > 5 }.longClick(); tap("Add to multiscreen"); see("Where should it go?"); shot("62_where"); (desc("Place 3") ?: fail2("place 3")).click()
         until("three", 6000) { c.screens.size == 3 && c.screens[2].used }; Thread.sleep(600); shot("63_three")
-        d.pressBack(); gone("Choosing for place"); assertNotNull(MultiActivity.active); d.pressBack(); until("stopped", 6000) { MultiActivity.active == null }
+        d.pressBack(); gone("Choosing for place"); Thread.sleep(600)
+        // Queue two more for the first place, from its menu
+        desc(c.screens[0].channel!!.name)!!.longClick(); tap("Queue a program for this place"); see("Queue a program"); type("world juniors"); see("World Junior"); Thread.sleep(500); shot("64_queue_search"); d.findObjects(By.textContains("World Junior"))[0].click(); until("queued", 5000) { c.screens[0].queue.size == 1 }
+        see("Queue for place 1"); tap("Add a program"); see("Queue a program"); type("canucks"); see("Vancouver Canucks"); Thread.sleep(500); d.findObjects(By.textContains("Vancouver Canucks"))[0].click(); until("two queued", 5000) { c.screens[0].queue.size == 2 }; see("Queue for place 1"); shot("65_queue")
+        assertTrue(c.screens[0].queue.all { it.start > nowSec() }); assertEquals(2, Repo.prefs.multi("t1")!!.queue(0).size); d.findObjects(By.textContains("✕"))[0].click(); until("one taken off", 4000) { c.screens[0].queue.size == 1 }; tapExact("Close"); Thread.sleep(600)
+        assertNotNull(MultiActivity.active); d.pressBack(); until("stopped", 6000) { MultiActivity.active == null }
         tap("Sports"); see("Jump to now"); see("The Office"); Thread.sleep(500); d.findObjects(By.textContains("The Office")).first { it.visibleBounds.height() > 5 }.longClick(); tap("Add to multiscreen"); see("Where should it go?"); d.pressBack(); Repo.prefs.liveLayout = "list"
     }
     fun gone(t: String, ms: Long = 8000) = until("\"$t\" gone", ms) { d.findObject(By.textContains(t)) == null }

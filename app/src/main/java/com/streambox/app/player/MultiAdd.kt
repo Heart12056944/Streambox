@@ -68,44 +68,56 @@ data class NextShow(val channel: Preset, val title: String, val start: Long, val
 @Serializable
 data class MultiSetup(
     val channels: List<Preset?> = listOf(null, null), val sound: Int = 0, val big: Int? = null,
-    /** What each place switches to later, if anything. */
+    /** What each place switches to next, if anything. */
     val next: List<NextShow?> = emptyList(),
     /** When each place last got something new, to know which is the oldest. */
     val since: List<Long> = emptyList(),
     /** Added to from the guide and not watched yet, so opening multiscreen goes straight to it. */
     val fresh: Boolean = false,
+    /** Anything queued behind [next], soonest first. */
+    val more: List<List<NextShow>> = emptyList(),
 ) {
+    /** Everything queued for place [i], soonest first. */
+    fun queue(i: Int): List<NextShow> = listOfNotNull(next.getOrNull(i)) + more.getOrElse(i) { emptyList() }
+    fun withQueues(q: List<List<NextShow>>) = copy(next = q.map { it.firstOrNull() }, more = q.map { it.drop(1) })
+
     fun used(i: Int) = channels.getOrNull(i) != null || next.getOrNull(i) != null
 
     /** An open place, or the one that has gone longest without a change. */
     fun free(): Int = channels.indices.firstOrNull { !used(it) }
         ?: if (channels.size < MAX_SCREENS) channels.size else channels.indices.minBy { since.getOrElse(it) { 0L } }
 
-    /** Puts [ch] in place [i] now, or when [show] starts. A channel that's already showing trades places. */
+    /**
+     * Puts [ch] in place [i] now, or queues [show] there for when it starts. A channel that's already showing
+     * trades places. A place keeps its queue whatever is showing in it.
+     */
     fun put(i: Int, ch: Preset, show: NextShow?, at: Long = System.currentTimeMillis()): MultiSetup {
         val n = maxOf(channels.size, i + 1, 2)
         val c = MutableList(n) { channels.getOrNull(it) }
-        val x = MutableList(n) { next.getOrNull(it) }
+        val q = MutableList(n) { queue(it) }
         val s = MutableList(n) { since.getOrElse(it) { 0L } }
-        if (show != null) x[i] = show else {
+        if (show != null) q[i] = (q[i].filter { it.start != show.start } + show).sortedBy { it.start } else {
             val from = c.indexOfFirst { it?.id == ch.id }
-            if (from >= 0 && from != i) { c[from] = c[i]; x[from] = x[i]; s[from] = s[i] }
+            if (from >= 0 && from != i) { c[from] = c[i]; s[from] = s[i] }
             c[i] = ch
-            x[i] = null
         }
         s[i] = at
-        return copy(channels = c, next = x, since = s)
+        return copy(channels = c, since = s).withQueues(q)
     }
 
-    /** Switches places whose programme has started, and forgets any that are already over. */
+    fun unqueue(i: Int, show: NextShow) = withQueues(channels.indices.map { k -> if (k == i) queue(k) - show else queue(k) })
+
+    /** Switches places whose next programme has started, and forgets any that are already over. */
     fun due(now: Long = nowSec()): MultiSetup {
-        var r = this
-        next.forEachIndexed { i, n ->
-            if (n == null || n.start > now) return@forEachIndexed
-            r = if (n.end > now && r.channels.none { it?.id == n.channel.id }) r.put(i, n.channel, null)
-            else r.copy(next = r.next.mapIndexed { k, v -> if (k == i) null else v })
+        if (next.none { it != null && it.start <= now }) return this
+        val c = channels.toMutableList()
+        val s = MutableList(c.size) { since.getOrElse(it) { 0L } }
+        val q = c.indices.map { i ->
+            val (started, waiting) = queue(i).partition { it.start <= now }
+            started.lastOrNull { it.end > now }?.let { n -> if (c.none { it?.id == n.channel.id }) { c[i] = n.channel; s[i] = System.currentTimeMillis() } }
+            waiting
         }
-        return r
+        return copy(channels = c, since = s).withQueues(q)
     }
 }
 
@@ -134,7 +146,7 @@ fun rememberMultiAdd(pid: String, c: MultiController? = null): (LiveStream, EpgE
     var placed by remember { mutableStateOf<Int?>(null) }
     fun setup() = c?.setup ?: (Repo.prefs.multi(pid) ?: MultiSetup()).due()
     fun put(i: Int, p: Pick) { if (c != null) c.put(i, p.ch, p.show) else Repo.prefs.saveMulti(pid, setup().put(i, p.ch, p.show).copy(fresh = true)) }
-    fun said(i: Int, p: Pick) = p.show?.let { "Place ${i + 1} switches to ${it.title} at ${fmtTime(it.start)}" } ?: "${p.ch.name} is in place ${i + 1}"
+    fun said(i: Int, p: Pick) = p.show?.let { "Queued: place ${i + 1} switches to ${it.title} at ${fmtTime(it.start)}" } ?: "${p.ch.name} is in place ${i + 1}"
 
     asking?.let { p ->
         val at = placed
@@ -158,7 +170,7 @@ fun rememberMultiAdd(pid: String, c: MultiController? = null): (LiveStream, EpgE
         val p = Pick(ch.preset(), laterShow(ch, e))
         if (!quick) { placed = null; asking = p } else {
             val s = setup()
-            val there = if (p.show == null) s.channels.indexOfFirst { it?.id == ch.id } else s.next.indexOfFirst { it?.channel?.id == ch.id && it.start == p.show.start }
+            val there = if (p.show == null) s.channels.indexOfFirst { it?.id == ch.id } else s.channels.indices.indexOfFirst { k -> s.queue(k).any { it.channel.id == ch.id && it.start == p.show.start } }
             val i = if (there >= 0) there else s.free()
             if (there < 0) put(i, p)
             Toast.makeText(ctx, if (there >= 0) "Already in multiscreen, in place ${i + 1}" else said(i, p) + if (c == null) ". Open Multiscreen to watch." else "", Toast.LENGTH_LONG).show()
@@ -181,13 +193,13 @@ private fun PlaceDialog(s: MultiSetup, p: Pick, onDismiss: () -> Unit, onOnly: (
                 BoxWithConstraints(Modifier.widthIn(max = 420.dp).fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(Color.Black)) {
                     multiPlaces(n, null, maxWidth.value, maxHeight.value).forEachIndexed { i, r ->
                         val now = s.channels.getOrNull(i)?.name
-                        val later = s.next.getOrNull(i)?.let { "${fmtTime(it.start)} ${it.title}" }
+                        val later = s.queue(i).takeIf { it.isNotEmpty() }?.joinToString("\nthen ") { "${fmtTime(it.start)} ${it.title}" }
                         Box(
                             Modifier.offset(r.x.dp, r.y.dp).size(r.w.dp, r.h.dp).padding(2.dp).background(if (now != null || later != null) Color(0xFF3A1518) else Color(0xFF2A2A2A))
                                 .tvFocus(mem, "$i", first = i == start).semantics { contentDescription = "Place ${i + 1}" }.clickable { onPlace(i) }.padding(6.dp),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Text(listOfNotNull(now, later).joinToString("\nthen ").ifEmpty { "${i + 1} · Open" }, color = Color.White, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+                            Text(listOfNotNull(now, later).joinToString("\nthen ").ifEmpty { "${i + 1} · Open" }, color = Color.White, fontSize = 13.sp, maxLines = 4, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
                         }
                     }
                 }
@@ -304,10 +316,22 @@ fun MultiGuide(c: MultiController, target: Int, compact: Boolean, modifier: Modi
         val i = target.coerceIn(c.screens.indices)
         MenuDialog(e.title, { later = null }) {
             Text("${whenLabel(e.start)} – ${fmtTime(e.end)} · ${ch.name}", color = Pal.Blue, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 8.dp))
-            MenuLine("Switch place ${i + 1} when it starts", first = true) { later = null; c.put(i, ch.preset(), laterShow(ch, e)) }
+            MenuLine("Queue for place ${i + 1}, to switch when it starts", first = true) { later = null; c.put(i, ch.preset(), laterShow(ch, e)) }
             MenuLine("Choose another place") { later = null; add(ch, e, false) }
             MenuLine("Show this channel now") { later = null; c.set(i, ch.preset()) }
             MenuLine("Record") { later = null; record = ch to e }
         }
+    }
+}
+
+/** What's queued for one place: OK or a tap takes something off. */
+@Composable
+fun QueueDialog(c: MultiController, i: Int, onAdd: () -> Unit, onDismiss: () -> Unit) {
+    val s = c.screens.getOrNull(i) ?: return
+    MenuDialog("Queue for place ${i + 1}", onDismiss) {
+        Text(if (s.queue.isEmpty()) "Nothing queued. Add a program and this place switches to it when it starts." else "This place switches when each one starts, while multiscreen is open. Choose one to take it off.",
+            color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+        MenuLine("+  Add a program", Pal.Blue, first = true) { onAdd() }
+        s.queue.forEach { x -> MenuLine("✕  ${whenLabel(x.start)}  ${x.title} · ${x.channel.name}") { c.unqueue(i, x) } }
     }
 }

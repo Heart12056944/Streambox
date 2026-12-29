@@ -40,7 +40,7 @@ Search by channel or by program, or add from the TV guide:
 - **Phone:** hold a program down, then Add to multiscreen.
 - **PC:** right-click a program, then Add to multiscreen.
 
-A program that hasn't started takes over its place when it does, while multiscreen is open. Inside multiscreen, the guide opens under the pictures and changes the one you're on.
+Programs that haven't started are queued: the place switches to each one when it starts, while multiscreen is open. A picture's menu shows its queue. Inside multiscreen, the guide opens under the pictures and changes the one you're on.
 
 ## Windows and Linux
 

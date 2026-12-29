@@ -742,7 +742,7 @@ class MultiPage(QWidget):
         return [by[x["ch"]] for x in self.places if x["ch"] in by]
 
     def play(self, chans):
-        self.show_places([{"ch": c["_id"], "next": None, "since": time.time()} for c in chans])
+        self.show_places([{"ch": c["_id"], "next": None, "more": [], "since": time.time()} for c in chans])
 
     def show_places(self, places):
         """Changes to these, keeping every channel that's already playing."""
@@ -830,7 +830,7 @@ class MultiPage(QWidget):
         by = self.app.by_id()
         self.pick_note.setText(f"Choosing for picture {k + 1}. Click a channel to put it there, or right-click for more. Click another picture to change that one.")
         name = by.get(self.places[self.heard]["ch"], {}).get("name", "")
-        wait = [f"{clock(x['next']['start'])} {x['next']['title']} in picture {i + 1}" for i, x in enumerate(self.places) if x["next"]]
+        wait = [f"{clock(x['next']['start'])} {x['next']['title']} in picture {i + 1}{f' (+{len(x["more"])} queued)' if x.get('more') else ''}" for i, x in enumerate(self.places) if x["next"]]
         most, on = self.app.connections, sum(1 for x in self.places if x["ch"])
         self.text.setText("  ·  ".join(filter(None, [
             f"Your provider allows {most} connection{'s' if most > 1 else ''} at a time, so some pictures may not play." if most and most < on else "",
@@ -847,11 +847,25 @@ class MultiPage(QWidget):
             m.addAction("Listen to this one", lambda: self.hear(k))
             m.addAction("Watch full size", lambda: self.full(k))
         m.addAction("Change it from the guide", lambda: (self.hear(k), self.under.isVisible() or self.toggle_guide()))
-        if x["next"] and x["ch"]:
-            m.addAction(f"Don't switch at {clock(x['next']['start'])}", lambda: self.show_places([{**o, "next": None} if i == k else o for i, o in enumerate(self.places)]))
+        m.addAction("Queue a program for this picture", lambda: self.queue(k))
+        if x["next"]:
+            sub = m.addMenu(f"Queued ({len(core.queue_of(x))})")
+            for n in core.queue_of(x):
+                sub.addAction(f"Remove  {clock(n['start'])}  {n['title']}"[:80], lambda n=n: self.unqueue(k, n))
         if len(self.places) > 1:
             m.addAction("Remove this picture", lambda: self.show_places([o for i, o in enumerate(self.places) if i != k]))
         m.exec(at)
+
+    def queue(self, k):
+        d = MultiDialog(self.app, [], queue=k + 1)
+        if d.exec() and k < len(self.places):
+            for t in d.ticked:
+                n = t["next"]
+                self.put(k, n["ch"], (n["start"], n["end"], n["title"]))
+
+    def unqueue(self, k, n):
+        out = [core.with_queue(o, [q for q in core.queue_of(o) if q != n]) if i == k else o for i, o in enumerate(self.places)]
+        self.show_places([o for o in out if o["ch"] or o["next"]] or self.places)
 
     def toggle_guide(self):
         show = self.under.isHidden()
@@ -942,10 +956,11 @@ class LoginDialog(QDialog):
 class MultiDialog(QDialog):
     """Tick channels, or programs on now or later. A ticked thing is a place without its "since"."""
 
-    def __init__(self, app, start):
+    def __init__(self, app, start, queue=0):
         super().__init__(app)
         self.setWindowTitle("Multiscreen")
         self.resize(620, 640)
+        self.queue = queue      # the picture to queue programs for, or 0 when choosing what to show
         self.app, self.ticked = app, [{"ch": x["ch"], "next": x["next"]} for x in start][:core.MOST]
         self.first = {x["ch"] for x in self.ticked}
         self.kinds = [button("Channels", lambda: self.search_for(False)), button("Programs", lambda: self.search_for(True))]
@@ -968,13 +983,15 @@ class MultiDialog(QDialog):
             tabs.addWidget(b)
         tabs.addStretch(1)
         lay = QVBoxLayout(self)
-        lay.addWidget(label("Tick 2 to 4 channels or programs", "title"))
+        lay.addWidget(label(f"Queue for picture {queue}" if queue else "Tick 2 to 4 channels or programs", "title"))
         lay.addLayout(tabs)
         lay.addWidget(self.find)
         lay.addWidget(self.note)
         lay.addWidget(self.stack, 1)
         lay.addWidget(self.ok)
-        self.search_for(False)
+        for b in self.kinds:
+            b.setVisible(not queue)
+        self.search_for(bool(queue))
 
     def search_for(self, programs):
         self.programs = programs
@@ -1010,6 +1027,8 @@ class MultiDialog(QDialog):
                 now, rows = time.time(), []
                 for a, b, t, ch in hits[:400]:
                     on = a is None or a <= now
+                    if on and self.queue:
+                        continue    # only what hasn't started can wait
                     x = {"ch": ch["_id"], "next": None} if on else {"ch": None, "next": {"ch": ch["_id"], "title": t, "start": a, "end": b}}
                     rows.append(Row(t, ("" if a is None else "On now  ·  " if on else clock(a) + "  ·  ") + ch["name"], x, color=BLUE if a and on else MUTED, check=self.number(x)))
                 self.lists[1].put(rows)
@@ -1030,7 +1049,7 @@ class MultiDialog(QDialog):
     def tick(self, x):
         if k := self.number(x):
             del self.ticked[k - 1]
-        elif len(self.ticked) < core.MOST:
+        elif len(self.ticked) < (20 if self.queue else core.MOST):
             self.ticked.append(x)
         for r in self.lists[int(self.programs)].m.rows:
             r.check = self.number(r.data)
@@ -1039,6 +1058,10 @@ class MultiDialog(QDialog):
 
     def count(self):
         n = len(self.ticked)
+        if self.queue:
+            self.ok.setEnabled(n > 0)
+            self.ok.setText(f"Queue {n}" if n else "Queue")
+            return
         self.ok.setEnabled(n >= 2)
         self.ok.setText(f"Watch {n}" if n >= 2 else "Watch")
 
@@ -1430,7 +1453,7 @@ class App(QMainWindow):
         if self.pages.currentWidget() is self.multi:    # choosing from the guide under the pictures
             k = self.multi.at
             if show and show[0] > time.time():
-                m.addAction(f"Switch picture {k + 1} when it starts", lambda: self.multi.put(k, ch["_id"], show))
+                m.addAction(f"Queue for picture {k + 1}, to switch when it starts", lambda: self.multi.put(k, ch["_id"], show))
             m.addAction(f"Show this channel in picture {k + 1} now", lambda: self.multi.put(k, ch["_id"]))
         if show:
             m.addSection(f"{clock(show[0])}  {show[2]}"[:70])
@@ -1676,11 +1699,11 @@ class App(QMainWindow):
             self.say(f"Picture {i + 1} switches to {soon[2]} at {clock(soon[0])}" if soon else f"{ch['name']} is in picture {i + 1}" + ("" if showing else ". Open Multiscreen to watch."), 8)
         free = core.free_place(places)
         full = len(places) == core.MOST and all(x["ch"] or x["next"] for x in places)
-        m.addAction("Replace the oldest" if full else "In the open place", lambda: put(free))
+        m.addAction(("Queue in the oldest place" if soon else "Replace the oldest") if full else "In the open place", lambda: put(free))
         m.addSeparator()
         for i, x in enumerate(places):
-            what = " then ".join(filter(None, [by.get(x["ch"], {}).get("name"), x["next"] and f"{clock(x['next']['start'])} {x['next']['title']}"]))
-            m.addAction(f"{i + 1}:  {what or 'open'}"[:70], lambda i=i: put(i))
+            what = " then ".join(filter(None, [by.get(x["ch"], {}).get("name"), *(f"{clock(n['start'])} {n['title']}" for n in core.queue_of(x))]))
+            m.addAction(f"{i + 1}:  {what or 'open'}"[:90], lambda i=i: put(i))
         if places and not showing:
             m.addSeparator()
             m.addAction("Clear the others first", lambda: (self.save_places([], True), put(0)))
@@ -1692,11 +1715,11 @@ class App(QMainWindow):
     def pick_multi(self, ch=None):
         if not self.channels:
             return
-        now = [{"ch": ch["_id"], "next": None, "since": 0}] if ch else self.multi.places or self.saved_places()
+        now = [{"ch": ch["_id"], "next": None, "more": [], "since": 0}] if ch else self.multi.places or self.saved_places()
         d = MultiDialog(self, now)
         if d.exec() and len(d.ticked) >= 2:
             was = {MultiDialog.key(x): x for x in now}
-            self.open_multi([{"since": time.time(), **x, **({k: v for k, v in was[MultiDialog.key(x)].items()} if MultiDialog.key(x) in was else {})} for x in d.ticked])
+            self.open_multi([{"since": time.time(), "more": [], **x, **({k: v for k, v in was[MultiDialog.key(x)].items()} if MultiDialog.key(x) in was else {})} for x in d.ticked])
 
     # ----- Recording -----
 
