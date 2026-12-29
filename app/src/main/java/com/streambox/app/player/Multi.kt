@@ -347,7 +347,8 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
         val at = target.coerceIn(c.screens.indices)
         // With the guide open the pictures go side by side above it, which is the largest they can be in that space.
         val wide = maxWidth >= maxHeight
-        val top = if (!guide) maxHeight else if (wide) minOf(maxWidth / n * (9f / 16f), maxHeight * 0.5f) else maxHeight * 0.42f
+        val short = maxHeight < 480.dp // a phone on its side
+        val top = if (!guide) maxHeight else if (wide) minOf(maxWidth / n * (9f / 16f), maxHeight * if (short) 0.36f else 0.5f) else maxHeight * 0.42f
         val places = if (guide && wide) List(n) { Place(maxWidth.value / n * it, 0f, maxWidth.value / n, top.value) } else multiPlaces(n, c.big, maxWidth.value, top.value)
         c.screens.forEachIndexed { i, s ->
             val r = places[i]
@@ -379,7 +380,7 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
             Spacer(Modifier.width(8.dp))
             TextButton(onClick = onChoose, modifier = pill) { Icon(Icons.Filled.Add, null, tint = Color.White); Spacer(Modifier.width(6.dp)); Text("Choose channels", color = Color.White) }
         }
-        if (guide) MultiGuide(c, at, Modifier.offset(y = top).size(maxWidth, maxHeight - top)) { guide = false }
+        if (guide) MultiGuide(c, at, short, Modifier.offset(y = top).size(maxWidth, maxHeight - top)) { guide = false }
         val max = limit
         if (max != null && showing > max) {
             var show by remember(showing) { mutableStateOf(true) }

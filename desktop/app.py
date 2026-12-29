@@ -527,7 +527,7 @@ class PlayerPage(QWidget):
         self.last_b = button("Last channel", self.flip)
         self.rec = button("● Record", self.record)
         self.heart = button("♡", self.fav)
-        self.multi = button("Multiscreen", lambda: app.pick_multi([self.item["ch"]]))
+        self.multi = button("Multiscreen", lambda: app.pick_multi(self.item["ch"]))
         self.tracks = button("Audio && subtitles", self.track_menu)
         self.full = button("Full screen", app.toggle_full)
         self.vol = QSlider(Qt.Horizontal)
@@ -691,59 +691,198 @@ class PlayerPage(QWidget):
 
 
 class MultiPage(QWidget):
-    """2: one above the other. 3: one over two. 4: quarters."""
+    """2: one above the other. 3: one over two. 4: quarters. With the guide open they go side by side above it."""
 
     def __init__(self, app):
         super().__init__()
-        self.app, self.screens, self.heard, self.chans = app, [], 0, []
-        self.grid = QGridLayout()
+        self.app, self.screens, self.places, self.heard, self.at = app, [], [], 0, 0
+        self.area = QWidget()
+        self.grid = QGridLayout(self.area)
+        self.grid.setContentsMargins(0, 0, 0, 0)
         self.grid.setSpacing(2)
+        self.guide = GuideGrid(app)
+        self.guide.play.connect(lambda ch: self.put(self.at, ch["_id"]))
+        self.guide.show_menu.connect(lambda ch, s, at: app.channel_menu(ch, at, s))
+        self.cats = QComboBox()
+        self.cats.setMinimumWidth(240)
+        self.cats.currentIndexChanged.connect(self.fill_guide)
+        self.pick_note = label("", "muted")
+        self.pick_note.setStyleSheet(f"color: {YELLOW}")
+        self.under = QWidget()
+        top = QHBoxLayout()
+        top.setContentsMargins(10, 6, 10, 0)
+        top.addWidget(self.cats)
+        top.addWidget(self.pick_note, 1)
+        u = QVBoxLayout(self.under)
+        u.setContentsMargins(0, 0, 0, 0)
+        u.addLayout(top)
+        u.addWidget(self.guide, 1)
+        self.under.hide()
         self.bar = QWidget()
         b = QHBoxLayout(self.bar)
-        self.text = label("Click a picture to hear it. Double-click for full size.", "muted")
+        self.text = label("", "muted")
         b.addWidget(self.text, 1)
-        b.addWidget(button("Choose channels", lambda: app.pick_multi(self.chans)))
+        self.guide_b = button("Guide", self.toggle_guide)
+        b.addWidget(self.guide_b)
+        b.addWidget(button("Choose channels", lambda: app.pick_multi()))
         b.addWidget(button("Full screen", app.toggle_full))
         b.addWidget(button("Close", app.close_player))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        lay.addLayout(self.grid, 1)
+        lay.addWidget(self.area, 1)
+        lay.addWidget(self.under)
         lay.addWidget(self.bar)
 
+    @property
+    def chans(self):
+        by = self.app.by_id()
+        return [by[x["ch"]] for x in self.places if x["ch"] in by]
+
     def play(self, chans):
-        self.close()
-        self.chans, n = chans, len(chans)
-        places = {2: [(0, 0, 1, 2), (1, 0, 1, 2)], 3: [(0, 0, 1, 2), (1, 0, 1, 1), (1, 1, 1, 1)], 4: [(0, 0, 1, 1), (0, 1, 1, 1), (1, 0, 1, 1), (1, 1, 1, 1)]}[n]
-        for k in range(2):
-            self.grid.setRowStretch(k, 1)
-            self.grid.setColumnStretch(k, 1)
-        for k, ch in enumerate(chans):
-            s = Screen(self.app)
-            s.clicked.connect(lambda k=k: self.hear(k))
-            s.double.connect(lambda ch=ch: self.app.play_channel(ch, self.chans))
-            self.grid.addWidget(s, *places[k])
-            self.screens.append(s)
-            s.open(self.app.live_item(ch))
-        self.hear(0)
-        most = self.app.connections
-        if most and most < n:
-            self.text.setText(f"Your provider allows {most} connection{'s' if most > 1 else ''} at a time, so some pictures may not play.")
+        self.show_places([{"ch": c["_id"], "next": None, "since": time.time()} for c in chans])
+
+    def show_places(self, places):
+        """Changes to these, keeping every channel that's already playing."""
+        by, old = self.app.by_id(), list(zip(self.places, self.screens))
+        hear = self.screens[self.heard] if self.heard < len(self.screens) else None
+        spot, now, used = self.heard, [], set()
+        for x in places:
+            s = next((s for o, s in old if x["ch"] and o["ch"] == x["ch"] and id(s) not in used), None)
+            if not s:
+                s = self.new_screen()
+                if x["ch"] in by:
+                    s.open(self.app.live_item(by[x["ch"]]))
+            used.add(id(s))
+            now.append(s)
+        for _, s in old:
+            if id(s) not in used:
+                s.stop()
+                self.grid.removeWidget(s)
+                s.hide()
+                s.deleteLater()
+        self.places, self.screens = places, now
+        self.app.save_places(places)
+        self.lay_out()
+        self.hear(now.index(hear) if hear in now else min(spot, len(now) - 1))
+
+    def new_screen(self):
+        s = Screen(self.app)
+        s.setAttribute(Qt.WA_StyledBackground)
+        s.clicked.connect(lambda: s in self.screens and self.hear(self.screens.index(s)))
+        s.double.connect(lambda: s in self.screens and self.full(self.screens.index(s)))
+        s.menu.connect(lambda at: s in self.screens and self.menu(self.screens.index(s), at))
+        return s
+
+    def lay_out(self):
+        n, row = len(self.screens), self.under.isVisibleTo(self)
+        places = [(0, k, 1, 1) for k in range(n)] if row else {1: [(0, 0, 1, 2)], 2: [(0, 0, 1, 2), (1, 0, 1, 2)], 3: [(0, 0, 1, 2), (1, 0, 1, 1), (1, 1, 1, 1)],
+                                                              4: [(0, 0, 1, 1), (0, 1, 1, 1), (1, 0, 1, 1), (1, 1, 1, 1)]}.get(n, [])
+        for s in self.screens:
+            self.grid.removeWidget(s)
+        for k in range(core.MOST):
+            self.grid.setRowStretch(k, 1 if k < (1 if row or n == 1 else 2) else 0)
+            self.grid.setColumnStretch(k, 1 if k < (n if row else 2) else 0)
+        for s, at in zip(self.screens, places):
+            self.grid.addWidget(s, *at)
+        self.size_guide()
+
+    def size_guide(self):
+        """As tall as the pictures leave room for, when they fill the width."""
+        n = max(1, len(self.screens))
+        self.under.setFixedHeight(int(self.height() - self.bar.height() - min(self.width() / n * 9 / 16, self.height() * 0.5)))
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.size_guide()
+
+    def put(self, i, ch, show=None):
+        self.show_places(core.put_place(self.places, i, ch, show))
+
+    def second(self):
+        new = core.due_places(self.places)
+        if not new:
+            return self.app.close_player()
+        if new is not self.places:
+            self.show_places(new)
+        if self.under.isVisible():
+            self.guide.viewport().update()
 
     def hear(self, k):
-        self.heard = k
+        """Clicking a picture gives it the sound, and makes it the one the guide changes."""
+        if not 0 <= k < len(self.screens):
+            return
+        self.at = k
+        if self.places[k]["ch"] or not any(x["ch"] for x in self.places):
+            self.heard = k
+        elif not self.places[self.heard if self.heard < len(self.places) else 0]["ch"]:
+            self.heard = next(i for i, x in enumerate(self.places) if x["ch"])
+        self.heard = min(self.heard, len(self.screens) - 1)
+        guide = self.under.isVisibleTo(self)
         for i, s in enumerate(self.screens):
-            s.sound.setMuted(i != k)
-            s.setStyleSheet(f"Screen {{ background: {BLUE if i == k else '#000'} }}")
-        if self.screens:
-            self.text.setText(f"Sound: {self.chans[k]['name']}")
+            s.sound.setMuted(i != self.heard)
+            s.setStyleSheet(f"Screen {{ background: {YELLOW if guide and i == k else BLUE if i == self.heard else '#000'} }}")
+            x = self.places[i]
+            if not x["ch"]:
+                s.say(f"{x['next']['title']}\nStarts at {clock(x['next']['start'])}")
+        by = self.app.by_id()
+        self.pick_note.setText(f"Choosing for picture {k + 1}. Click a channel to put it there, or right-click for more. Click another picture to change that one.")
+        name = by.get(self.places[self.heard]["ch"], {}).get("name", "")
+        wait = [f"{clock(x['next']['start'])} {x['next']['title']} in picture {i + 1}" for i, x in enumerate(self.places) if x["next"]]
+        most, on = self.app.connections, sum(1 for x in self.places if x["ch"])
+        self.text.setText("  ·  ".join(filter(None, [
+            f"Your provider allows {most} connection{'s' if most > 1 else ''} at a time, so some pictures may not play." if most and most < on else "",
+            f"Sound: {name}" if name else "", *wait])))
+
+    def full(self, k):
+        by = self.app.by_id()
+        if self.places[k]["ch"] in by:
+            self.app.play_channel(by[self.places[k]["ch"]], self.chans)
+
+    def menu(self, k, at):
+        x, m = self.places[k], QMenu(self)
+        if x["ch"]:
+            m.addAction("Listen to this one", lambda: self.hear(k))
+            m.addAction("Watch full size", lambda: self.full(k))
+        m.addAction("Change it from the guide", lambda: (self.hear(k), self.under.isVisible() or self.toggle_guide()))
+        if x["next"] and x["ch"]:
+            m.addAction(f"Don't switch at {clock(x['next']['start'])}", lambda: self.show_places([{**o, "next": None} if i == k else o for i, o in enumerate(self.places)]))
+        if len(self.places) > 1:
+            m.addAction("Remove this picture", lambda: self.show_places([o for i, o in enumerate(self.places) if i != k]))
+        m.exec(at)
+
+    def toggle_guide(self):
+        show = self.under.isHidden()
+        if show:
+            self.cats.blockSignals(True)
+            self.cats.clear()
+            for name, cid in self.app.cat_names():
+                self.cats.addItem(name, cid)
+            want = self.app.store.get("multi_cat", self.app.FAV if self.app.store.favs(self.app.provider.p["id"], "live") else self.app.ALL)
+            self.cats.setCurrentIndex(max(0, self.cats.findData(want)))
+            self.cats.blockSignals(False)
+        self.under.setVisible(show)
+        self.guide_b.setText("Close guide" if show else "Guide")
+        self.lay_out()
+        self.hear(self.at)
+        if show:
+            self.fill_guide()
+
+    def fill_guide(self):
+        cid = self.cats.currentData()
+        if cid:
+            self.app.store.set("multi_cat", cid)
+            self.guide.put(self.app.in_cat(cid)[1])
 
     def close(self):
         for s in self.screens:
             s.stop()
             self.grid.removeWidget(s)
+            s.hide()
             s.deleteLater()
-        self.screens = []
+        self.screens, self.places, self.heard, self.at = [], [], 0, 0
+        self.under.hide()
+        self.guide_b.setText("Guide")
 
 
 # ---------- Dialogs ----------
@@ -799,45 +938,107 @@ class LoginDialog(QDialog):
 
 
 class MultiDialog(QDialog):
+    """Tick channels, or programs on now or later. A ticked thing is a place without its "since"."""
+
     def __init__(self, app, start):
         super().__init__(app)
         self.setWindowTitle("Multiscreen")
         self.resize(620, 640)
-        self.app, self.ticked = app, list(start)[:4]
+        self.app, self.ticked = app, [{"ch": x["ch"], "next": x["next"]} for x in start][:core.MOST]
+        self.first = {x["ch"] for x in self.ticked}
+        self.kinds = [button("Channels", lambda: self.search_for(False)), button("Programs", lambda: self.search_for(True))]
+        self.programs = False
         self.find = QLineEdit()
-        self.find.setPlaceholderText("Search channels")
-        self.find.textChanged.connect(self.fill)
-        self.rows = Rows(app.pics, plain=True)
-        self.rows.picked.connect(self.tick)
+        self.wait = QTimer(self, singleShot=True, interval=250)
+        self.wait.timeout.connect(self.fill)
+        self.find.textChanged.connect(lambda: self.wait.start())
+        self.note = label("", "muted")
+        self.stack = QStackedWidget()
+        self.lists = [Rows(app.pics, plain=True), Rows(app.pics)]
+        for v in self.lists:
+            v.picked.connect(self.tick)
+            self.stack.addWidget(v)
         self.ok = button("Watch", self.accept, "red")
+        for b in (*self.kinds, self.ok):
+            b.setAutoDefault(False)
+        tabs = QHBoxLayout()
+        for b in self.kinds:
+            tabs.addWidget(b)
+        tabs.addStretch(1)
         lay = QVBoxLayout(self)
-        lay.addWidget(label("Tick 2 to 4 channels", "title"))
+        lay.addWidget(label("Tick 2 to 4 channels or programs", "title"))
+        lay.addLayout(tabs)
         lay.addWidget(self.find)
-        lay.addWidget(self.rows, 1)
+        lay.addWidget(self.note)
+        lay.addWidget(self.stack, 1)
         lay.addWidget(self.ok)
+        self.search_for(False)
+
+    def search_for(self, programs):
+        self.programs = programs
+        self.kinds[0].setObjectName("" if programs else "red")
+        self.kinds[1].setObjectName("red" if programs else "")
+        for b in self.kinds:
+            b.style().unpolish(b)
+            b.style().polish(b)
+        self.find.setPlaceholderText("Search programs, such as world juniors" if programs else "Search channels")
+        self.stack.setCurrentIndex(int(programs))
+        self.find.setFocus()
         self.fill()
 
-    def fill(self):
-        ids = [c["_id"] for c in self.ticked]
-        fav = self.app.store.favs(self.app.provider.p["id"], "live")
-        own = {x for c in self.app.store.own(self.app.provider.p["id"]) for x in c["channels"]}
-        want = self.find.text().lower().split()
-        chans = [c for c in self.app.channels if all(w in c["name"].lower() for w in want)]
-        chans.sort(key=lambda c: 0 if c["_id"] in ids else 1 if c["_id"] in fav else 2 if c["_id"] in own else 3)
-        self.rows.put([Row(c["name"], data=c, check=ids.index(c["_id"]) + 1 if c["_id"] in ids else 0) for c in chans[:400]], keep=True)
-        self.ok.setEnabled(len(ids) >= 2)
-        self.ok.setText(f"Watch {len(ids)}" if len(ids) >= 2 else "Watch")
+    @staticmethod
+    def key(x):
+        return (x["next"]["ch"], x["next"]["start"]) if x["next"] and not x["ch"] else (x["ch"], 0)
 
-    def tick(self, ch):
-        if any(c["_id"] == ch["_id"] for c in self.ticked):
-            self.ticked = [c for c in self.ticked if c["_id"] != ch["_id"]]
-        elif len(self.ticked) < 4:
-            self.ticked.append(ch)
-        for r in self.rows.m.rows:
-            r.check = next((k + 1 for k, c in enumerate(self.ticked) if c["_id"] == r.data["_id"]), 0)
-        self.rows.viewport().update()
-        self.ok.setEnabled(len(self.ticked) >= 2)
-        self.ok.setText(f"Watch {len(self.ticked)}" if len(self.ticked) >= 2 else "Watch")
+    def number(self, x):
+        return next((k + 1 for k, t in enumerate(self.ticked) if self.key(t) == self.key(x)), 0)
+
+    def fill(self):
+        text = self.find.text().strip()
+        if self.programs:
+            if len(text) < 2:
+                self.lists[1].put([])
+                self.note.setText("Type a team, show or event to see every channel it's on, now and later.")
+                return
+            g, chans = self.app.guide, self.app.channels
+
+            def show(hits):
+                if not self.programs or text != self.find.text().strip():
+                    return
+                now, rows = time.time(), []
+                for a, b, t, ch in hits[:400]:
+                    on = a is None or a <= now
+                    x = {"ch": ch["_id"], "next": None} if on else {"ch": None, "next": {"ch": ch["_id"], "title": t, "start": a, "end": b}}
+                    rows.append(Row(t, ("" if a is None else "On now  ·  " if on else clock(a) + "  ·  ") + ch["name"], x, color=BLUE if a and on else MUTED, check=self.number(x)))
+                self.lists[1].put(rows)
+                self.note.setText(g.status or ("" if rows else "Nothing on now or later matches that."))
+            later(lambda: g.search(chans, text), show)
+        else:
+            self.note.setText("")
+            pid = self.app.provider.p["id"]
+            fav, own, want = self.app.store.favs(pid, "live"), {x for c in self.app.store.own(pid) for x in c["channels"]}, text.lower().split()
+            chans = [c for c in self.app.channels if all(w in c["name"].lower() for w in want)]
+            chans.sort(key=lambda c: 0 if c["_id"] in self.first else 1 if c["_id"] in fav else 2 if c["_id"] in own else 3)
+            rows = [Row(c["name"], data={"ch": c["_id"], "next": None}) for c in chans[:400]]
+            for r in rows:
+                r.check = self.number(r.data)
+            self.lists[0].put(rows, keep=True)
+        self.count()
+
+    def tick(self, x):
+        if k := self.number(x):
+            del self.ticked[k - 1]
+        elif len(self.ticked) < core.MOST:
+            self.ticked.append(x)
+        for r in self.lists[int(self.programs)].m.rows:
+            r.check = self.number(r.data)
+        self.stack.currentWidget().viewport().update()
+        self.count()
+
+    def count(self):
+        n = len(self.ticked)
+        self.ok.setEnabled(n >= 2)
+        self.ok.setText(f"Watch {n}" if n >= 2 else "Watch")
 
 
 # ---------- Main window ----------
@@ -966,7 +1167,9 @@ class App(QMainWindow):
 
     def go(self, key):
         if key == "multi":
-            return self.pick_multi(self.multi.chans)
+            if self.provider and self.pages.currentWidget() is not self.multi and self.fresh():
+                return self.open_multi(self.saved_places())
+            return self.pick_multi()
         self.close_player()
         for k, (b, page) in self.nav.items():
             b.setChecked(k == key)
@@ -1048,6 +1251,8 @@ class App(QMainWindow):
     def escape(self):
         if self.isFullScreen():
             self.toggle_full()
+        elif self.pages.currentWidget() is self.multi and self.multi.under.isVisible():
+            self.multi.toggle_guide()
         elif self.pages.currentWidget() in (self.player, self.multi):
             self.close_player()
         elif self.pages.currentWidget() is self.details:
@@ -1136,21 +1341,30 @@ class App(QMainWindow):
         self.fill_cats()
         self.fill_live()
 
-    def in_cat(self):
+    def cat_names(self):
+        """Every category with its id, for a drop-down."""
+        return [("All channels", self.ALL), ("⭐  Favourites", self.FAV), ("🕘  Recently watched", self.RECENT)] + [(f"📁  {c['name']}", c["id"]) for c in self.store.own(self.provider.p["id"])] + [
+            (c["name"], c["_id"]) for c in self.provider.list("get_live_categories")]
+
+    def by_id(self):
+        return {c["_id"]: c for c in self.channels}
+
+    def in_cat(self, cat=None):
+        cat = cat or self.cat
         pid = self.provider.p["id"]
-        by = {c["_id"]: c for c in self.channels}
-        own = next((c for c in self.store.own(pid) if c["id"] == self.cat), None)
+        by = self.by_id()
+        own = next((c for c in self.store.own(pid) if c["id"] == cat), None)
         if own:
             return own["name"], [by[i] for i in own["channels"] if i in by]
-        if self.cat == self.ALL:
+        if cat == self.ALL:
             return "All channels", self.channels
-        if self.cat == self.FAV:
+        if cat == self.FAV:
             f = self.store.favs(pid, "live")
             return "Favourites", [c for c in self.channels if c["_id"] in f]
-        if self.cat == self.RECENT:
+        if cat == self.RECENT:
             return "Recently watched", [by[i] for i in self.store.get(f"recent_{pid}", []) if i in by]
-        name = next((c["name"] for c in self.provider.list("get_live_categories") if c["_id"] == self.cat), "Channels")
-        return name, [c for c in self.channels if str(c.get("category_id")) == self.cat]
+        name = next((c["name"] for c in self.provider.list("get_live_categories") if c["_id"] == cat), "Channels")
+        return name, [c for c in self.channels if str(c.get("category_id")) == cat]
 
     def channel_row(self, ch, favs, match=None):
         now = time.time()
@@ -1211,6 +1425,11 @@ class App(QMainWindow):
     def channel_menu(self, ch, at, show=None):
         pid = self.provider.p["id"]
         m = QMenu(self)
+        if self.pages.currentWidget() is self.multi:    # choosing from the guide under the pictures
+            k = self.multi.at
+            if show and show[0] > time.time():
+                m.addAction(f"Switch picture {k + 1} when it starts", lambda: self.multi.put(k, ch["_id"], show))
+            m.addAction(f"Show this channel in picture {k + 1} now", lambda: self.multi.put(k, ch["_id"]))
         if show:
             m.addSection(f"{clock(show[0])}  {show[2]}"[:70])
             m.addAction("Record this", lambda: self.ask_record(ch, show))
@@ -1220,6 +1439,7 @@ class App(QMainWindow):
         m.addAction("Remove from favourites" if ch["_id"] in self.store.favs(pid, "live") else "Add to favourites", lambda: self.toggle_fav("live", ch["_id"], ch["name"]))
         if not show:
             m.addAction("Record", lambda: self.ask_record(ch))
+        self.place_menu(m.addMenu("Add to multiscreen"), ch, show)
         sub = m.addMenu("Categories")
 
         def put(cid):
@@ -1424,16 +1644,57 @@ class App(QMainWindow):
 
     # ----- Multiscreen -----
 
-    def pick_multi(self, start):
+    def multi_key(self):
+        return f"multi_pc_{self.provider.p['id']}"
+
+    def fresh(self):
+        """Something was added from a menu and hasn't been watched yet."""
+        v = self.store.get(self.multi_key())
+        return isinstance(v, dict) and bool(v.get("fresh")) and bool(self.saved_places())
+
+    def saved_places(self):
+        by = self.by_id()
+        ok = [{**x, "ch": x["ch"] if x["ch"] in by else None} for x in core.places_from(self.store.get(self.multi_key()))]
+        return core.due_places([x for x in ok if x["ch"] or x["next"]])
+
+    def save_places(self, places, fresh=False):
+        self.store.set(self.multi_key(), {"places": places, "fresh": fresh})
+
+    def place_menu(self, m, ch, show):
+        """Where to put it: an open place or the oldest, or one you choose."""
+        showing = self.pages.currentWidget() is self.multi and bool(self.multi.places)
+        soon = show if show and show[0] and show[0] > time.time() else None
+        by, places = self.by_id(), self.multi.places if showing else self.saved_places()
+
+        def put(i):
+            if showing:
+                self.multi.put(i, ch["_id"], soon)
+            else:
+                self.save_places(core.put_place(self.saved_places(), i, ch["_id"], soon), fresh=True)
+            self.say(f"Picture {i + 1} switches to {soon[2]} at {clock(soon[0])}" if soon else f"{ch['name']} is in picture {i + 1}" + ("" if showing else ". Open Multiscreen to watch."), 8)
+        free = core.free_place(places)
+        full = len(places) == core.MOST and all(x["ch"] or x["next"] for x in places)
+        m.addAction("Replace the oldest" if full else "In the open place", lambda: put(free))
+        m.addSeparator()
+        for i, x in enumerate(places):
+            what = " then ".join(filter(None, [by.get(x["ch"], {}).get("name"), x["next"] and f"{clock(x['next']['start'])} {x['next']['title']}"]))
+            m.addAction(f"{i + 1}:  {what or 'open'}"[:70], lambda i=i: put(i))
+        if places and not showing:
+            m.addSeparator()
+            m.addAction("Clear the others first", lambda: (self.save_places([], True), put(0)))
+
+    def open_multi(self, places):
+        self.show_player(self.multi)
+        self.multi.show_places(places)
+
+    def pick_multi(self, ch=None):
         if not self.channels:
             return
-        by = {c["_id"]: c for c in self.channels}
-        saved = [by[i] for i in self.store.get(f"multi_pc_{self.provider.p['id']}", []) if i in by]
-        d = MultiDialog(self, start or saved)
+        now = [{"ch": ch["_id"], "next": None, "since": 0}] if ch else self.multi.places or self.saved_places()
+        d = MultiDialog(self, now)
         if d.exec() and len(d.ticked) >= 2:
-            self.store.set(f"multi_pc_{self.provider.p['id']}", [c["_id"] for c in d.ticked])
-            self.show_player(self.multi)
-            self.multi.play(d.ticked)
+            was = {MultiDialog.key(x): x for x in now}
+            self.open_multi([{"since": time.time(), **x, **({k: v for k, v in was[MultiDialog.key(x)].items()} if MultiDialog.key(x) in was else {})} for x in d.ticked])
 
     # ----- Recording -----
 
@@ -1570,6 +1831,8 @@ class App(QMainWindow):
     def second(self):
         self.ticks += 1
         self.recorder.tick()
+        if self.pages.currentWidget() is self.multi and self.multi.places:
+            self.multi.second()
         if self.pages.currentWidget() is self.nav["rec"][1] and self.ticks % 2 == 0:
             self.fill_rec()
         g = self.guide

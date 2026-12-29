@@ -223,8 +223,7 @@ class SmokeTest {
         until("playing") { playing() >= 1 }; Thread.sleep(500)
         repeat(4) { if (d.findObject(By.text("Guide")) == null) { d.click(d.displayWidth / 2, d.displayHeight / 4); Thread.sleep(500); if (d.findObject(By.text("Close")) != null) d.pressBack(); Thread.sleep(300) } }
         tapExact("Guide"); see("Choosing for place"); see("Hockey Channel 1"); Thread.sleep(1000); shot("61_multi_guide")
-        desc("Hockey Channel 6", 3000)?.click(); Thread.sleep(500)
-        val at = if (d.findObject(By.textContains("place 1")) != null) 0 else 1
+        val at = 1; desc(c.screens[1].channel!!.name)!!.click(); see("Choosing for place 2")
         tapExact("Hockey Channel 1"); until("replaced", 6000) { c.screens[at].channel?.id == "1" }; see("Choosing for place"); until("still playing") { playing() >= 1 }
         // Hold a program down for its menu
         d.findObjects(By.textContains("The Office")).first { it.visibleBounds.height() > 5 }.longClick(); tap("Add to multiscreen"); see("Where should it go?"); shot("62_where"); (desc("Place 3") ?: fail2("place 3")).click()

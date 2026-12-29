@@ -251,7 +251,7 @@ fun NoShows(query: String, looking: Boolean) = Text(
 
 /** The guide, with multiscreen still playing above it. Choosing a channel puts it in place [target]. */
 @Composable
-fun MultiGuide(c: MultiController, target: Int, modifier: Modifier, onClose: () -> Unit) {
+fun MultiGuide(c: MultiController, target: Int, compact: Boolean, modifier: Modifier, onClose: () -> Unit) {
     val pid = c.pid
     val ctx = LocalContext.current
     val client = remember(pid) { Repo.client(pid) } ?: return
@@ -271,7 +271,7 @@ fun MultiGuide(c: MultiController, target: Int, modifier: Modifier, onClose: () 
     BackHandler { onClose() }
 
     Column(modifier.background(Color(0xFF0C0C0C))) {
-        Row(Modifier.fillMaxWidth().height(38.dp).background(Pal.Bar), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().height(if (compact) 34.dp else 38.dp).background(Pal.Bar), verticalAlignment = Alignment.CenterVertically) {
             Text((names.firstOrNull { it.first == cat }?.second ?: "All channels") + "  ▾", color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(max = 220.dp).clickable { pickCat = true }.padding(horizontal = 12.dp, vertical = 8.dp))
             Text("Choosing for place ${target + 1}" + if (Tv.on) "   ·   ⏩ another place   ·   ⏪ open or oldest place" else "", color = Pal.Yellow, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
@@ -286,7 +286,7 @@ fun MultiGuide(c: MultiController, target: Int, modifier: Modifier, onClose: () 
                     onPlay = { i -> c.set(target.coerceIn(c.screens.indices), shown[i].preset()) },
                     onToggleFav = { toggleFav(ctx, pid, "live", it.id, it.name) },
                     onMenu = { ch, e -> menu = ch to e },
-                    onAdd = add,
+                    onAdd = add, compact = compact,
                     onLater = { ch, e -> later = ch to e },
                 )
             }

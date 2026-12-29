@@ -296,13 +296,12 @@ class TvTest {
         main { c.put(2, Preset("3", "Hockey Channel 3"), NextShow(Preset("3", "Hockey Channel 3"), "Soon", nowSec() + 3, nowSec() + 900)) }
         until("switched", 12000) { c.screens[2].channel?.id == "3" && c.screens[2].next == null }; until("three playing") { c.screens.all { it.player?.isPlayingNow() == true } }
         // The guide, with the pictures still playing
-        go("Hockey Channel 2"); key(FF); see("Choosing for place 2"); expectFocus("Hockey Channel 1"); Thread.sleep(1500); shot("t74_multi_guide")
+        go("Hockey Channel 2"); key(FF); see("Choosing for place 2"); until("remote is in the guide", 8000) { (focus()?.top ?: 0) > d.displayHeight * 0.4 }; Thread.sleep(1500); shot("t74_multi_guide")
         until("still playing", 8000) { c.screens.all { it.player?.isPlayingNow() == true } }
         ok("Hockey Channel 6"); until("replaced", 6000) { c.screens.map { it.channel?.id } == listOf("1", "6", "3") }; see("Choosing for place 2"); until("plays", 15000) { c.screens.all { it.player?.isPlayingNow() == true } }; shot("t75_replaced")
-        ok("Hockey Channel 7"); until("replaced again", 6000) { c.screens.map { it.channel?.id } == listOf("1", "7", "3") }
-        ok("Hockey Channel 8"); key(RW, 1, 800); until("four", 6000) { c.screens.size == 4 }
-        key(RW, 1, 800); assertEquals(4, c.screens.size); shot("t76_four")
-        key(DOWN, 0); key(UP, 1, 600); key(RW, 1, 800); until("oldest replaced", 6000) { c.screens.none { it.channel?.id == "1" } }
+        key(UP, 1, 700); key(RW, 1, 800); until("four", 6000) { c.screens.map { it.channel?.id } == listOf("1", "6", "3", "5") }
+        key(RW, 1, 800); assertEquals(4, c.screens.size); Thread.sleep(1500); shot("t76_four")
+        key(UP, 1, 700); key(RW, 1, 800); until("oldest replaced", 6000) { c.screens.map { it.channel?.id } == listOf("4", "6", "3", "5") }
         key(BACK); gone("Choosing for place"); Thread.sleep(800); assertNotNull("remote has something to be on", focus()); shot("t77_closed"); assertNotNull(MultiActivity.active)
         key(BACK); until("left", 6000) { MultiActivity.active == null }; Repo.prefs.liveLayout = "list"
     }

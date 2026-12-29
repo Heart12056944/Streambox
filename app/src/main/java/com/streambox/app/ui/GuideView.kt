@@ -86,6 +86,8 @@ fun EpgGuide(
     onAdd: ((LiveStream, EpgEntry?, Boolean) -> Unit)? = null,
     /** Choosing something that hasn't started, instead of its details. */
     onLater: ((LiveStream, EpgEntry) -> Unit)? = null,
+    /** Lower rows without logos, for when there's little height. */
+    compact: Boolean = false,
 ) {
     val now by produceState(nowSec()) {
         while (true) { delay(30_000); value = nowSec() }
@@ -119,7 +121,7 @@ fun EpgGuide(
 
     Column(Modifier.fillMaxSize()) {
         // Time bar
-        Row(Modifier.fillMaxWidth().height(40.dp).background(Pal.Bar)) {
+        Row(Modifier.fillMaxWidth().height(if (compact) 30.dp else 40.dp).background(Pal.Bar)) {
             Box(
                 Modifier.width(CHANNEL_WIDTH).fillMaxHeight()
                     .clickable { scope.launch { h.animateScrollTo(nowOffsetPx()) } },
@@ -165,6 +167,7 @@ fun EpgGuide(
                         ).show()
                     },
                     fav = ch.id in favs,
+                    compact = compact,
                     cell = Modifier.tvFocus(focus, ch.id, i == 0),
                     h = h,
                     winStart = winStart,
@@ -235,6 +238,7 @@ private fun GuideRow(
     isSaved: (EpgEntry) -> Boolean,
     onToggleEvent: (EpgEntry) -> Unit,
     fav: Boolean,
+    compact: Boolean,
     cell: Modifier,
     h: ScrollState,
     winStart: Long,
@@ -261,7 +265,7 @@ private fun GuideRow(
         if (value == null) value = client.guideEpg(ch.id)
     }
 
-    Row(Modifier.fillMaxWidth().height(ROW_HEIGHT)) {
+    Row(Modifier.fillMaxWidth().height(if (compact) 54.dp else ROW_HEIGHT)) {
         FocusCard(
             onClick = onPlay,
             onLongClick = { onLong(null) },
@@ -274,7 +278,7 @@ private fun GuideRow(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center,
             ) {
-                NetImage(ch.icon, Modifier.fillMaxWidth().height(34.dp), background = Color.Transparent)
+                if (!compact) NetImage(ch.icon, Modifier.fillMaxWidth().height(34.dp), background = Color.Transparent)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (fav) {
                         Icon(Icons.Filled.Favorite, null, tint = Pal.Pink, modifier = Modifier.size(11.dp))

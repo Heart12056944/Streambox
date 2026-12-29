@@ -250,7 +250,11 @@ object TvRemote {
     fun toggle() { take(status.copy(playing = !status.playing, pos = positionMs)); tell("toggle") }
     fun seek(ms: Long) { take(status.copy(pos = ms)); tell("seek", ms) }
     fun volume(up: Boolean) = tell("volume", if (up) 1 else -1)
-    fun stop() = tell("stop")
+    fun stop() {
+        waitingFor = 0 // whatever was asked for before this no longer matters
+        take(LinkStatus())
+        tell("stop")
+    }
 
     private fun tell(what: String, value: Long = 0) {
         val t = tv ?: return

@@ -68,7 +68,23 @@ for n in (2, 3, 4):
 g = [x.geometry() for x in w.multi.screens]; assert g[0].top() == g[1].top() and g[2].top() > g[0].top()
 w.multi.hear(2); assert [x.sound.isMuted() for x in w.multi.screens] == [True, True, False, True]
 w.toggle_full(); QTest.qWait(3600); assert not w.multi.bar.isVisible(); w.escape(); QTest.qWait(300); assert w.multi.bar.isVisible(); w.escape(); assert w.pages.currentWidget() not in (w.multi, w.player)
-d = app.MultiDialog(w, []); d.tick(ch["2"]); assert not d.ok.isEnabled(); d.tick(ch["4"]); assert d.ok.isEnabled(); d.show(); QTest.qWait(200); d.grab().save(str(SHOTS / "20_pick.png")); d.close()
+# adding from the guide: places, the oldest one, and shows that start later
+P = core.put_place; x = P(P([], 0, "1", at=1), 1, "2", at=2); assert core.free_place(x) == 2; x = P(P(x, 2, "3", at=3), 3, "4", at=4); assert core.free_place(x) == 0
+assert [y["ch"] for y in P(x, 3, "1", at=5)] == ["4", "2", "3", "1"]
+y = P(x, 1, "9", (100, 200, "Game"), at=5); assert y[1]["ch"] == "2" and core.due_places(y, 99) is y and core.due_places(y, 100)[1]["ch"] == "9" and core.due_places(y, 300)[1] == {"ch": "2", "next": None, "since": 5}
+assert [z["ch"] for z in core.places_from(["1", "2"])] == ["1", "2"]
+def act(m, words): next(a for a in m.actions() if words in a.text()).trigger()
+def place(c, show=None, words="open place"): m = app.QMenu(); w.place_menu(m, c, show); act(m, words); return [z["ch"] for z in (w.multi.places if w.pages.currentWidget() is w.multi else w.saved_places())]
+w.save_places([]); assert place(ch["1"]) == ["1"] and place(ch["2"]) == ["1", "2"]; now = time.time()
+assert place(ch["3"], (now + 6, now + 900, "Soon")) == ["1", "2", None] and w.fresh(); w.go("multi"); M = w.multi
+assert w.pages.currentWidget() is M and [z["ch"] for z in M.places] == ["1", "2", None] and "Soon" in M.screens[2].note.text(); shot("15_waiting")
+until("switches when it starts", lambda: [z["ch"] for z in M.places] == ["1", "2", "3"] and all(z.playing for z in M.screens)); keep = M.screens[0]
+M.toggle_guide(); M.cats.setCurrentIndex(M.cats.findData("all")); QTest.qWait(600); assert all(z.playing for z in M.screens) and len({z.geometry().top() for z in M.screens}) == 1; M.screens[1].clicked.emit(); assert M.at == 1 and M.heard == 1
+QTest.mouseClick(M.guide.viewport(), Qt.LeftButton, pos=QPoint(60, app.GuideGrid.TOP + app.GuideGrid.ROW * 4 + 20)); assert [z["ch"] for z in M.places] == ["1", "5", "3"] and M.screens[0] is keep, "clicked channel replaces the current picture"
+until("still all playing", lambda: all(z.playing for z in M.screens)); shot("16_multi_guide"); assert place(ch["6"]) == ["1", "5", "3", "6"] and place(ch["7"], words="oldest") == ["7", "5", "3", "6"]; until("four", lambda: all(z.playing for z in M.screens)); shot("17_multi_guide4")
+w.escape(); assert w.pages.currentWidget() is M and not M.under.isVisible(); QTest.qWait(400); assert len({z.geometry().top() for z in M.screens}) == 2; w.escape(); assert w.pages.currentWidget() is not M and not w.fresh()
+d = app.MultiDialog(w, []); d.show(); d.search_for(True); d.find.setText("world juniors"); until("program search", lambda: len(d.lists[1].m.rows) > 8); a = d.lists[1].m.rows; assert a[0].sub.startswith("On now") and a[0].data["ch"] and a[-1].data["next"]; d.tick(a[0].data); d.tick(a[-1].data); assert d.ok.isEnabled() and a[-1].check == 2; QTest.qWait(200); d.grab().save(str(SHOTS / "19_programs.png")); d.close()
+c2 = [{"ch": "2", "next": None}, {"ch": "4", "next": None}]; d = app.MultiDialog(w, []); d.tick(c2[0]); assert not d.ok.isEnabled(); d.tick(c2[1]); assert d.ok.isEnabled(); d.show(); QTest.qWait(200); d.grab().save(str(SHOTS / "20_pick.png")); d.close()
 w.go("settings"); shot("21_settings"); l = app.LoginDialog(w); l.server.setText("http://127.0.0.1:1"); l.user.setText("u"); l.word.setText("p"); l.check(); until("bad login explained", lambda: "reach" in l.msg.text())
 assert core.newest_build() > 20
 w.sure = True; w.close(); print("ALL PASSED"); sys.stdout.flush(); os._exit(0)
