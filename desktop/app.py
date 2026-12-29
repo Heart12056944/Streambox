@@ -15,7 +15,7 @@ os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
 from PySide6.QtCore import (QAbstractListModel, QEvent, QLockFile, QModelIndex, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer,
                             QUrl, Signal)
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut
-from PySide6.QtMultimedia import QAudioOutput, QMediaFormat, QMediaPlayer
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
                                QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView, QMainWindow, QMenu, QMessageBox, QPushButton,
@@ -1707,11 +1707,14 @@ def main():
         return 0
     w = App()
     w.show()
-    if "--smoke" in sys.argv:       # used by the build to check the packaged app starts
+    if "--smoke" in sys.argv:       # used by the build: the packaged app has to play a clip
+        clip = Path(sys.argv[-1]).resolve()
+        w.play_file([{"kind": "file", "id": "smoke", "name": "Check", "url": str(clip)}], 0)
+
         def fine():
-            formats = QMediaFormat().supportedVideoCodecs(QMediaFormat.Decode)
-            if w.isVisible() and QMediaFormat.VideoCodec.H264 in formats:
-                (core.data_dir() / "ok.txt").write_text(f"build {BUILD}")
+            v = w.player.screen.video.videoSink().videoSize()
+            note = f"build {BUILD}, visible {w.isVisible()}, picture {v.width()}x{v.height()}, at {w.player.screen.player.position()} ms {w.player.screen.error}"
+            (core.data_dir() / ("ok.txt" if v.width() == 320 else "bad.txt")).write_text(note, "utf-8")
             q.quit()
         QTimer.singleShot(4000, fine)
     r = q.exec()

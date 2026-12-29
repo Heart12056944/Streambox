@@ -55,6 +55,7 @@ jobs:
 
   pc:
     strategy:
+      fail-fast: false
       matrix:
         os: [ windows-latest, ubuntu-22.04 ]
     runs-on: ${{ matrix.os }}
@@ -88,8 +89,9 @@ jobs:
         run: |
           $p = Start-Process ./Streambox-Windows-Setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait -PassThru; if ($p.ExitCode) { exit 1 }
           $env:STREAMBOX_DATA = "$env:RUNNER_TEMP/sb"
-          $a = Start-Process "$env:LOCALAPPDATA/Programs/Streambox/Streambox.exe" -ArgumentList '--smoke' -PassThru; if (-not $a.WaitForExit(60000)) { "still running"; $a.Kill(); exit 1 }
+          $a = Start-Process "$env:LOCALAPPDATA/Programs/Streambox/Streambox.exe" -ArgumentList '--smoke',"$PWD\smoke\clip.ts" -PassThru; if (-not $a.WaitForExit(60000)) { "still running"; $a.Kill(); exit 1 }
           "exit $($a.ExitCode)"; if ($a.ExitCode) { exit 1 }
+          Get-Content "$env:STREAMBOX_DATA/*.txt"
           if (-not (Test-Path "$env:STREAMBOX_DATA/ok.txt")) { "it didn't open"; exit 1 }
       - name: AppImage (Linux)
         if: runner.os == 'Linux'
@@ -99,7 +101,7 @@ jobs:
           printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/Streambox" "$@"\n' > A/AppRun; chmod +x A/AppRun
           curl -sSLo tool https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage; chmod +x tool
           ARCH=x86_64 ./tool --appimage-extract-and-run A Streambox-Linux.AppImage >/dev/null
-          STREAMBOX_DATA=/tmp/sb timeout 60 xvfb-run -a ./Streambox-Linux.AppImage --appimage-extract-and-run --smoke; test -f /tmp/sb/ok.txt
+          STREAMBOX_DATA=/tmp/sb timeout 60 xvfb-run -a ./Streambox-Linux.AppImage --appimage-extract-and-run --smoke smoke/clip.ts; cat /tmp/sb/*.txt; test -f /tmp/sb/ok.txt
       - uses: actions/upload-artifact@v4
         with:
           name: pc-${{ matrix.os }}
