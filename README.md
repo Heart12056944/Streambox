@@ -32,6 +32,16 @@ Easiest: turn on *ADB debugging* in the Fire TV's developer options, then in Str
 Remote, while something plays: OK shows the controls, up/down changes channel, left/right skips in a movie,
 ☰ opens presets, Back leaves. Everywhere else, ☰ opens search and ⏯ adds what you're on to favourites (or saves an alert, for an upcoming show).
 
+## Multiscreen
+
+Search by channel or by program, or add from the TV guide:
+
+- **Remote:** fast-forward asks which place, rewind uses an open place or replaces the oldest one.
+- **Phone:** hold a program down, then Add to multiscreen.
+- **PC:** right-click a program, then Add to multiscreen.
+
+A program that hasn't started takes over its place when it does, while multiscreen is open. Inside multiscreen, the guide opens under the pictures and changes the one you're on.
+
 ## Windows and Linux
 
 - **Windows 10/11:** https://github.com/Heart12056944/Streambox/releases/latest/download/Streambox-Windows-Setup.exe

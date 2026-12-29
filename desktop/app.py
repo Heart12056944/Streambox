@@ -547,7 +547,9 @@ class PlayerPage(QWidget):
         t = QVBoxLayout()
         t.addWidget(self.name)
         t.addWidget(self.sub)
-        c.addLayout(t, 1)
+        b.addLayout(t)
+        c.addStretch(1)
+        self.bar.setStyleSheet("QPushButton { padding: 9px 10px } QPushButton:focus { padding: 7px 8px }")  # has to fit a small laptop
         for w in (self.up, self.down, self.last_b, self.pause, self.rec, self.heart, self.multi, self.tracks, self.vol, self.full, button("Close", app.close_player)):
             c.addWidget(w)
             w.setFocusPolicy(Qt.TabFocus)

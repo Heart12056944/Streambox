@@ -229,7 +229,7 @@ class SmokeTest {
         d.findObjects(By.textContains("The Office")).first { it.visibleBounds.height() > 5 }.longClick(); tap("Add to multiscreen"); see("Where should it go?"); shot("62_where"); (desc("Place 3") ?: fail2("place 3")).click()
         until("three", 6000) { c.screens.size == 3 && c.screens[2].used }; Thread.sleep(600); shot("63_three")
         d.pressBack(); gone("Choosing for place"); assertNotNull(MultiActivity.active); d.pressBack(); until("stopped", 6000) { MultiActivity.active == null }
-        tap("Sports"); see("Jump to now"); d.findObjects(By.textContains("The Office")).first { it.visibleBounds.height() > 5 }.longClick(); tap("Add to multiscreen"); see("Where should it go?"); d.pressBack(); Repo.prefs.liveLayout = "list"
+        tap("Sports"); see("Jump to now"); see("The Office"); Thread.sleep(500); d.findObjects(By.textContains("The Office")).first { it.visibleBounds.height() > 5 }.longClick(); tap("Add to multiscreen"); see("Where should it go?"); d.pressBack(); Repo.prefs.liveLayout = "list"
     }
     fun gone(t: String, ms: Long = 8000) = until("\"$t\" gone", ms) { d.findObject(By.textContains(t)) == null }
 

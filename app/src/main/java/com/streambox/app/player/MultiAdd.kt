@@ -273,9 +273,9 @@ fun MultiGuide(c: MultiController, target: Int, compact: Boolean, modifier: Modi
     Column(modifier.background(Color(0xFF0C0C0C))) {
         Row(Modifier.fillMaxWidth().height(if (compact) 34.dp else 38.dp).background(Pal.Bar), verticalAlignment = Alignment.CenterVertically) {
             Text((names.firstOrNull { it.first == cat }?.second ?: "All channels") + "  ▾", color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 220.dp).clickable { pickCat = true }.padding(horizontal = 12.dp, vertical = 8.dp))
+                modifier = Modifier.widthIn(max = 220.dp).clickable { pickCat = true }.padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp))
             Text("Choosing for place ${target + 1}" + if (Tv.on) "   ·   ⏩ another place   ·   ⏪ open or oldest place" else "", color = Pal.Yellow, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-            Text("Close guide", color = Pal.Blue, fontSize = 14.sp, modifier = Modifier.clickable(onClick = onClose).padding(horizontal = 12.dp, vertical = 8.dp))
+            Text("Close guide", color = Pal.Blue, fontSize = 14.sp, modifier = Modifier.clickable(onClick = onClose).padding(horizontal = 12.dp, vertical = if (compact) 4.dp else 8.dp))
         }
         when {
             data == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Pal.Red) }

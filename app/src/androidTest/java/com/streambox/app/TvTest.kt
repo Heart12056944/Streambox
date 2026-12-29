@@ -287,7 +287,7 @@ class TvTest {
         until("first place", 4000) { saved().channels.map { it?.id } == listOf("1", null) }
         Thread.sleep(800); go("Hockey Channel 2"); key(RW); until("open place", 4000) { saved().channels.map { it?.id } == listOf("1", "2") }; assertTrue(saved().fresh)
         // Something that starts later, on channel 3
-        go("Hockey Channel 3"); key(RIGHT, 2, 700); key(RW); until("later", 4000) { saved().next.getOrNull(2)?.channel?.id == "3" }; assertNull(saved().channels[2]); shot("t72_later")
+        go("Hockey Channel 3"); key(RIGHT, 3, 700); key(RW); until("later", 4000) { saved().next.getOrNull(2)?.channel?.id == "3" }; assertNull(saved().channels[2]); shot("t72_later")
         val x = saved().next[2]!!; assertTrue(x.start > nowSec())
         key(BACK); see("Multiscreen"); ok("Multiscreen")
         until("straight in, two playing") { MultiActivity.active?.screens?.let { l -> l.size == 3 && l.count { it.player?.isPlayingNow() == true } == 2 } == true }; val c = MultiActivity.active!!

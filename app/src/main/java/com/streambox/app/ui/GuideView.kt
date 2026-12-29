@@ -265,7 +265,7 @@ private fun GuideRow(
         if (value == null) value = client.guideEpg(ch.id)
     }
 
-    Row(Modifier.fillMaxWidth().height(if (compact) 54.dp else ROW_HEIGHT)) {
+    Row(Modifier.fillMaxWidth().height(if (compact) 56.dp else ROW_HEIGHT)) {
         FocusCard(
             onClick = onPlay,
             onLongClick = { onLong(null) },
@@ -373,7 +373,7 @@ private fun GuideRow(
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (onNow) NowFill else Pal.Card)
                                 .combinedClickable(touch, LocalIndication.current, onLongClick = if (Tv.on) null else ({ onLong(e) })) { if (onNow) onPlay() else onDetail(e) }
-                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                                .padding(horizontal = 8.dp, vertical = if (compact) 3.dp else 6.dp),
                         ) {
                             // Keep the title in view when the programme began off-screen to the left.
                             if (e.start > now && widthPx >= minLabelPx * 0.75f) {

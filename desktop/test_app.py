@@ -35,7 +35,7 @@ b.write_text(json.dumps({"app": "streambox", "created": 1, "strings": {"profiles
     "topics": json.dumps([{"id": "a", "label": "Canucks", "query": "Vancouver Canucks", "enabled": True}])}, "sets": {"fav_t1|live": ["2"]}, "bools": {}}))
 assert core.Store().import_backup(b) == ["Test TV"]
 
-q = QApplication(sys.argv); w = app.App(); w.show(); w.newer = 0
+q = QApplication(sys.argv); w = app.App(); w.show(); w.newer = 0; assert w.minimumSizeHint().width() <= 1200, w.minimumSizeHint().width()
 until("channels", lambda: len(w.channels) == 12); until("guide", lambda: w.guide.shows and not w.guide.busy); until("listings in the list", lambda: "No guide" not in w.live.m.rows[0].sub)
 assert any("Hockey (2)" in x for x in titles(w.cats)), titles(w.cats); shot("01_live")
 w.pick_cat("own:x"); assert titles(w.live) == ["Hockey Channel 3", "Hockey Channel 1"]
