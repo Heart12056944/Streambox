@@ -271,7 +271,7 @@ class TvTest {
         key(OK, 1); if (d.wait(Until.findObject(By.text("Watch full screen")), 1500) == null) key(OK); ok("Watch full screen")
         until("full screen") { PlayerController.active != null && Watching.playing }; Thread.sleep(2000); key(BACK); until("back in multiscreen") { MultiActivity.active?.screens?.any { it.player?.isPlayingNow() == true } == true }; Thread.sleep(1500)
         key(BACK); until("left", 6000) { MultiActivity.active == null && !Watching.playing }; assertEquals(3, Repo.prefs.multi("t1")!!.channels.size)
-        open("Sports"); ok("Hockey Channel 2"); until("playing") { Watching.playing }; key(OK); ok("Multiscreen"); until("from the player") { MultiActivity.active?.screens?.first()?.channel?.id == "2" }; key(BACK)
+        open("Sports"); ok("Hockey Channel 2"); until("playing") { Watching.playing }; val was = ctl().current!!.id; key(OK); ok("Multiscreen"); until("from the player") { MultiActivity.active?.screens?.first()?.channel?.id == was }; key(BACK)
     }
     fun androidx.media3.exoplayer.ExoPlayer.isPlayingNow(): Boolean { var r = false; main { r = isPlaying }; return r }
     fun MultiController.hears(): List<Boolean> { var r = emptyList<Boolean>(); main { r = screens.map { it.player?.currentTracks?.isTypeSelected(1) == true } }; return r }

@@ -162,12 +162,13 @@ fun Modifier.notFocusedFirst(): Modifier {
 
 /**
  * Lets the remote's up and down leave a text box, and OK bring its keyboard back. Back closes the
- * keyboard, then leaves the screen; with [leaveNow] true it leaves straight away. This is decided
+ * keyboard, then leaves the screen. A search box sets [leaveNow]: true (empty) leaves straight away,
+ * false goes to the results first. This is decided
  * before the keyboard sees the key: Fire TV's keeps taking Back, which trapped you in the box.
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun Modifier.remoteTextField(leaveNow: Boolean = false): Modifier {
+fun Modifier.remoteTextField(leaveNow: Boolean? = null): Modifier {
     if (!Tv.on) return this
     val back = androidx.activity.compose.LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val leave by rememberUpdatedState(leaveNow)
@@ -179,9 +180,9 @@ fun Modifier.remoteTextField(leaveNow: Boolean = false): Modifier {
         if (e.keyCode != KeyEvent.KEYCODE_BACK || back == null) return@onInterceptKeyBeforeSoftKeyboard false
         if (e.action == KeyEvent.ACTION_UP) {
             keyboard?.hide()
-            if (typing[0] && !leave) {
+            if (typing[0] && leave != true) {
                 typing[0] = false
-                focus.moveFocus(FocusDirection.Down) // on to the results, if there are any
+                if (leave == false) focus.moveFocus(FocusDirection.Down) // on to the results, if there are any
             } else back.onBackPressed()
         }
         true
