@@ -87,16 +87,25 @@ private fun words(text: String): List<String> =
         .split(Regex("[^a-z0-9]+"))
         .filter { it.isNotEmpty() }
 
+private val queryPart = Regex("\"([^\"]+)\"|([^\\s\"]+)")
+
 /**
- * Every word of one alternative must appear as a whole word in the title ("sun" doesn't match
- * "sunday"); plurals and possessives still count ("junior" matches "juniors", "nhl" matches "nhl's").
+ * Alternatives are separated by "|". Each part of one alternative must appear in the title as
+ * whole words ("sun" doesn't match "sunday"); plurals still count ("junior" matches "juniors").
+ * A part in quotes must appear as a phrase, words side by side, so "los angeles kings" doesn't
+ * match "Sacramento Kings at Los Angeles Lakers".
  */
 fun Topic.matches(title: String): Boolean {
-    val titleWords = words(title).toHashSet()
-    fun has(w: String) = w in titleWords || "${w}s" in titleWords || "${w}es" in titleWords
+    val t = words(title)
+    fun same(q: String, w: String) = w == q || w == "${q}s" || w == "${q}es"
+    fun phraseAt(p: List<String>, at: Int) = p.indices.all { k ->
+        if (k == p.lastIndex) same(p[k], t[at + k]) else p[k] == t[at + k]
+    }
     return query.split('|').any { alt ->
-        val q = words(alt)
-        q.isNotEmpty() && q.all { has(it) }
+        val phrases = queryPart.findAll(alt).flatMap { m ->
+            if (m.groupValues[1].isNotEmpty()) listOf(words(m.groupValues[1])) else words(m.groupValues[2]).map { listOf(it) }
+        }.filter { it.isNotEmpty() }.toList()
+        phrases.isNotEmpty() && phrases.all { p -> (0..t.size - p.size).any { phraseAt(p, it) } }
     }
 }
 
@@ -135,19 +144,14 @@ object TopicPresets {
             ?: teamLeagues.asSequence().flatMap { it.teams.asSequence() }.firstOrNull { it.first == label }?.second
 
     /**
-     * Teams as label → query. A team matches on its full name, or on "LEAGUE nickname" /
-     * "sport nickname", so generic nicknames ("Jets", "Kings") don't catch other sports.
+     * Teams as label → query. A team matches on its full name side by side, or on its league plus
+     * nickname ('NHL "Kings"'), so teams that share a city or nickname don't trigger each other.
      */
+    @Suppress("UNUSED_PARAMETER")
     private fun league(name: String, code: String, sport: String?, teams: List<Pair<String, String>>) =
         TeamLeague(name, teams.map { (city, nick) ->
-            val full = if (city.isEmpty()) nick else "$city $nick"
-            val cityAscii = city.replace("é", "e")
-            val alts = listOfNotNull(
-                full,
-                if (cityAscii != city) "$cityAscii $nick" else null,
-                "$code $nick",
-            )
-            full to alts.joinToString("|")
+            if (city.isEmpty()) nick to "$code \"$nick\""
+            else "$city $nick" to "\"$city $nick\"|$code \"$nick\""
         })
 
     val teamLeagues: List<TeamLeague> = listOf(
@@ -221,13 +225,19 @@ object TopicPresets {
         )),
         // MLS names don't follow "City Nickname", so their queries are written out.
         TeamLeague("MLS", listOf(
-            "Atlanta United", "Austin FC", "Charlotte FC", "Chicago Fire", "FC Cincinnati", "Colorado Rapids",
+            "Atlanta United", "Austin FC", "Charlotte FC", "Chicago Fire FC", "FC Cincinnati", "Colorado Rapids",
             "Columbus Crew", "D.C. United", "FC Dallas", "Houston Dynamo", "Inter Miami", "LA Galaxy", "LAFC",
             "Minnesota United", "CF Montréal", "Nashville SC", "New England Revolution", "New York City FC",
             "New York Red Bulls", "Orlando City", "Philadelphia Union", "Portland Timbers", "Real Salt Lake",
             "San Diego FC", "San Jose Earthquakes", "Seattle Sounders", "Sporting Kansas City", "St. Louis City",
             "Toronto FC", "Vancouver Whitecaps",
-        ).map { it to "$it|${it.replace("é", "e")}" }),
+        ).map {
+            it to when (it) {
+                "Chicago Fire FC" -> "\"Chicago Fire FC\"|MLS \"Chicago Fire\"" // not the TV show
+                "D.C. United" -> "\"D.C. United\"|\"DC United\""
+                else -> "\"$it\""
+            }
+        }),
     )
 }
 
