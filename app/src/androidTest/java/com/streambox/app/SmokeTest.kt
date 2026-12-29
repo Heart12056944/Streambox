@@ -275,7 +275,7 @@ class SmokeTest {
         tap("Big Game"); until("plays back") { PlayerController.active?.let { it.isPlaying && it.current?.id == a } == true }; var dur = 0L; inst.runOnMainSync { dur = PlayerController.active!!.duration() }; println("RECORDING dur=$dur size=${rec(a).bytes} ${rec(b).bytes}"); shot("65_playback"); d.pressBack()
         until("service gone", 8000) { !RecordService.running }; inst.runOnMainSync { Recordings.remove(ctx, a); Recordings.remove(ctx, b) }; assertTrue(Repo.prefs.recordings.value.isEmpty())
         // From the player: with one connection the player makes way
-        home(); tap("LIVE TV"); tap("Sports"); tap("Hockey Channel 1"); until("playing") { Watching.playing }; press("Record"); see("Until it ends"); see("1 connection"); shot("66_record_dialog"); tap("For 1 hour")
+        home(); tap("LIVE TV"); tap("Sports"); tap("Hockey Channel 1"); until("playing") { Watching.playing }; press("Record"); see("Until it ends"); see("1 connection"); shot("66_record_dialog"); tap("30 minutes extra")
         until("recording from the player") { Repo.prefs.recordings.value.firstOrNull()?.status == "recording" }; until("player left", 8000) { PlayerController.active == null }
         val r = Repo.prefs.recordings.value.single().id; until("some", 25000) { rec(r).bytes > 60_000 }; inst.runOnMainSync { Recordings.stop(r) }; until("stopped and kept", 25000) { rec(r).status == "done" }; inst.runOnMainSync { Recordings.remove(ctx, r) }
         Repo.prefs.ownCategories("t1").forEach { Repo.prefs.removeOwnCategory("t1", it.id) }

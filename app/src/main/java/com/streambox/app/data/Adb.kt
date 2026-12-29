@@ -57,14 +57,15 @@ class Adb(host: String, port: Int = 5555, onAsk: () -> Unit = {}) : AutoCloseabl
         val id = nextId++
         val reply = java.io.ByteArrayOutputStream()
         send(OPEN, id, 0, "$service\u0000".toByteArray())
-        val first = read()
-        if (first.cmd != OKAY) throw IOException("The device refused")
+        var first = read()
+        while (first.b != id) first = read() // left over from an earlier exchange
+        if (first.cmd != OKAY) throw IOException("The device refused (${Integer.toHexString(first.cmd)})")
         val remote = first.a
         var total = 0L
         val buf = ByteArray(most)
         var closed = false
         fun take(m: Msg): Boolean { // true for the go-ahead to send more
-            if (m.b != id && m.cmd != CLSE) return false
+            if (m.b != id) return false
             when (m.cmd) {
                 WRTE -> { reply.write(m.data); send(OKAY, id, remote, ByteArray(0)) }
                 CLSE -> closed = true
