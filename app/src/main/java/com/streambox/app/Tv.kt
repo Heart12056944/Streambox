@@ -139,11 +139,9 @@ fun Modifier.remoteLongPress(onLong: (() -> Unit)?): Modifier {
             e.keyCode == KeyEvent.KEYCODE_MENU -> { if (down && e.repeatCount == 0) act(); true }
             !Tv.isOk(e.keyCode) -> false
             down && e.repeatCount == 0 -> { fired[0] = false; false }
-            down -> {
-                if (!fired[0] && (e.isLongPress || e.eventTime - e.downTime >= 500)) { fired[0] = true; act() }
-                true
-            }
-            else -> fired[0].also { fired[0] = false } // the release after a long press isn't a click
+            down -> { if (e.eventTime - e.downTime >= 500) fired[0] = true; true }
+            // Acts on release: if a menu opened while OK was still down, letting go would press its first button.
+            else -> fired[0].also { if (it) { fired[0] = false; act() } }
         }
     }
 }

@@ -156,7 +156,7 @@ class TvTest {
         ok("Programme guide"); see("ON NOW"); shot("t15_dialog_guide"); key(DOWN, 5); shot("t16_dialog_scrolled"); key(BACK); gone("ON NOW")
         assertTrue("still in the player", CastManager.listener === c)
         ok("Add to favourites"); until("favourite", 4000) { "2" in Repo.prefs.favorites("t1", "live") }; key(OK)
-        ok("Sleep timer"); see("30 minutes"); shot("t17_sleep"); ok("30 minutes"); assertNotNull(c.sleepAt); c.cancelSleep()
+        ok("Sleep timer"); see("30 minutes"); shot("t17_sleep"); Thread.sleep(9000); assertTrue("controls wait for the pop-up", c.inControls); ok("30 minutes"); assertNotNull(c.sleepAt); c.cancelSleep()
         ok("Subtitles and audio"); see("No subtitles"); shot("t18_tracks"); key(BACK); gone("No subtitles")
         key(BACK); until("controls hidden", 3000) { !c.overlay }; assertTrue(CastManager.listener === c)
         key(KeyEvent.KEYCODE_MENU); see("Presets"); Thread.sleep(500); shot("t19_presets"); key(OK); see("Preset 1"); ok("Set to Hockey Channel 2")
@@ -203,7 +203,7 @@ class TvTest {
 
     @Test fun i_settings_profiles() {
         home(); ok("Settings"); go("24-hour clock"); val b = Repo.prefs.use24h; key(OK); until("clock switched", 3000) { Repo.prefs.use24h != b }; key(OK)
-        go("Check for updates"); shot("t34_settings_bottom"); key(BACK); ok("Profiles"); see("Test TV"); shot("t35_profiles"); ok("Type it in"); see("Server"); shot("t36_edit")
+        key(DOWN, 6); assertTrue("update button", on("How to update") || on("Check for updates")); shot("t34_settings_bottom"); key(BACK); ok("Profiles"); see("Test TV"); shot("t35_profiles"); ok("Type it in"); see("Server"); shot("t36_edit")
         key(BACK); if (d.findObject(By.textContains("Server")) != null) key(BACK); see("Test TV")
         home(); ok("More"); see("Account info"); ok("Account info"); see("Connections"); shot("t37_account"); key(BACK); gone("Connections:"); ok("Replay"); see("No catch-up")
     }

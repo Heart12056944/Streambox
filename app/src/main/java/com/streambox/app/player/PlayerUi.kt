@@ -472,8 +472,10 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     var dur by remember { mutableLongStateOf(0L) }
 
     // Hide the controls 5 s after the last touch while playing.
-    LaunchedEffect(c.overlay, c.poke, c.isPlaying) {
-        if (c.overlay && c.isPlaying) { delay(if (c.inControls) 8000 else 5000); c.hideControls() }
+    // On a TV they wait while a pop-up is open, as its key presses don't count here.
+    val popup = Tv.on && (c.showTracks || showGuide || showSleep)
+    LaunchedEffect(c.overlay, c.poke, c.isPlaying, popup) {
+        if (c.overlay && c.isPlaying && !popup) { delay(if (c.inControls) 8000 else 5000); c.hideControls() }
     }
     // Counted from when the video appears, not from when it started loading.
     LaunchedEffect(c.notice, c.buffering) { if (c.notice != null && !c.buffering) { delay(3000); c.notice = null } }

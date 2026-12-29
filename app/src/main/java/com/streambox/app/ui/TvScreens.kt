@@ -99,7 +99,7 @@ fun PairScreen(onBack: () -> Unit, onSignedIn: (Profile) -> Unit) {
                         Text("Checking…", color = Color.White, fontSize = 17.sp)
                     }
                     is PairServer.Event.Failed -> Text(e.message, color = Pal.Red, fontSize = 16.sp)
-                    is PairServer.Event.LoggedIn, is PairServer.Event.Received -> Text("Done. Opening Streambox…", color = Pal.Blue, fontSize = 17.sp)
+                    is PairServer.Event.LoggedIn, is PairServer.Event.Received -> if (e is PairServer.Event.LoggedIn || Repo.prefs.profiles.value.isEmpty()) Text("Done. Opening Streambox…", color = Pal.Blue, fontSize = 17.sp)
                     null -> {}
                 }
             }
