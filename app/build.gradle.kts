@@ -17,6 +17,7 @@ android {
         val build = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
         versionCode = build
         versionName = "1.0.$build"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // GitHub builds sign with your key from the repo's Actions secrets, so every version
@@ -78,6 +79,10 @@ dependencies {
     // Chromecast
     implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
     implementation("androidx.mediarouter:mediarouter:1.7.0")
+
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
