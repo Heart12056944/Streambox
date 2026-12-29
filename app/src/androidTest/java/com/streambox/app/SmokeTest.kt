@@ -218,7 +218,7 @@ class SmokeTest {
             tap("LIVE TV"); tap("Sports"); tap("Hockey Channel 2"); until("sent to the TV") { asks.size == 1 }; assertEquals("2", asks[0].items[asks[0].index].id); assertEquals(8, asks[0].items.size); assertEquals("u", asks[0].user)
             see("Playing on Bedroom Fire TV"); assertFalse("not on the phone too", Watching.playing); shot("43_phone_as_remote")
             press("Next channel"); until("next") { asks.size == 2 }; assertEquals("3", asks[1].items[asks[1].index].id)
-            Thread.sleep(1500); st = st.copy(item = asks[1].items[4]); see("Hockey Channel 5"); assertEquals("only followed, not resent", 2, asks.size)
+            Thread.sleep(1500); st = st.copy(item = asks[1].items[4]); until("follows the TV", 8000) { (CastManager.listener as? PlayerController)?.current?.id == "5" }; assertEquals("only followed, not resent", 2, asks.size)
             press("Pause"); until("pause") { "toggle" in did }; d.pressBack(); see("On Bedroom Fire TV"); tap("On Bedroom Fire TV"); see("Playing on Bedroom Fire TV"); Thread.sleep(1000); assertEquals("reopening doesn't restart it", 2, asks.size)
             d.pressBack(); home(); tap("Search everything"); type("hockey movie"); tap("★ 7.5"); d.wait(Until.findObject(By.text(Pattern.compile("Play|Resume.*"))), 8000).click(); until("movie sent") { asks.size == 3 }; assertEquals("movie", asks[2].items[0].kind)
             st = st.copy(pos = 70_000, playing = true); Thread.sleep(2500); shot("44_remote_movie"); d.pressBack(); Thread.sleep(800)
