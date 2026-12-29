@@ -2,6 +2,7 @@
 
 package com.streambox.app.player
 
+import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -9,6 +10,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -42,9 +46,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.nativeKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -67,7 +76,11 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.streambox.app.Tv
 import com.streambox.app.data.EpgEntry
+import com.streambox.app.rememberFocusMemory
+import com.streambox.app.tvFocus
+import com.streambox.app.tvReadable
 import com.streambox.app.data.ProgressItem
 import com.streambox.app.data.RecentItem
 import com.streambox.app.data.Repo
@@ -105,6 +118,36 @@ class PlayerController(
     /** The live channel you were on before this one. */
     var lastChannel by mutableStateOf<PlayItem?>(null)
         private set
+
+    // ---------- On-screen controls ----------
+
+    /** The controls (or, on a TV, the channel banner) are showing. */
+    var overlay by mutableStateOf(true)
+    /** Changes with every touch or key press, to restart the countdown that hides the controls. */
+    var poke by mutableIntStateOf(0)
+    /** TV: the remote is moving between the on-screen buttons. Otherwise its keys act on the video. */
+    var inControls by mutableStateOf(false)
+    /** TV: the presets panel is open and has the remote. */
+    var tvPanel by mutableStateOf(false)
+    var showTracks by mutableStateOf(false)
+
+    fun show(controls: Boolean = inControls) { overlay = true; inControls = controls; poke++ }
+    fun hideControls() { overlay = false; inControls = false }
+
+    /** Where the remote is skipping to. Applied when you stop pressing, so the stream isn't reopened for every step. */
+    var seekTarget by mutableStateOf<Long?>(null)
+        private set
+    private var seekJob: Job? = null
+
+    fun nudge(ms: Long) {
+        if (isLive) return
+        val end = duration().let { if (it > 0) it - 2_000 else Long.MAX_VALUE }
+        val to = ((seekTarget ?: position()) + ms).coerceIn(0, end.coerceAtLeast(0))
+        seekTarget = to
+        seekJob?.cancel()
+        seekJob = scope.launch { delay(500); seekTo(to); seekTarget = null }
+        show()
+    }
 
     val current: PlayItem? get() = items.getOrNull(index)
     val isLive: Boolean get() = current?.kind == "live"
@@ -250,6 +293,8 @@ class PlayerController(
     }
 
     private fun playFrom(item: PlayItem, start: Long) {
+        seekJob?.cancel()
+        seekTarget = null
         error = null
         buffering = true
         player.volume = 1f
@@ -416,13 +461,10 @@ fun fmtMs(ms: Long): String {
 
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip: () -> Unit) {
+fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip: (() -> Unit)?) {
     val item = c.current ?: return
     var resize by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var resizeLabel by remember { mutableStateOf<String?>(null) }
-    var overlay by remember { mutableStateOf(true) }
-    var poke by remember { mutableIntStateOf(0) }
-    var showTracks by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
     var showCast by remember { mutableStateOf(false) }
     var showSleep by remember { mutableStateOf(false) }
@@ -430,15 +472,15 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     var dur by remember { mutableLongStateOf(0L) }
 
     // Hide the controls 5 s after the last touch while playing.
-    LaunchedEffect(overlay, poke, c.isPlaying) {
-        if (overlay && c.isPlaying) { delay(5000); overlay = false }
+    LaunchedEffect(c.overlay, c.poke, c.isPlaying) {
+        if (c.overlay && c.isPlaying) { delay(if (c.inControls) 8000 else 5000); c.hideControls() }
     }
     // Counted from when the video appears, not from when it started loading.
     LaunchedEffect(c.notice, c.buffering) { if (c.notice != null && !c.buffering) { delay(3000); c.notice = null } }
     LaunchedEffect(resizeLabel) { if (resizeLabel != null) { delay(1200); resizeLabel = null } }
-    LaunchedEffect(c.index, c.items) { overlay = true; poke++ }
-    LaunchedEffect(item, overlay) {
-        while (overlay) {
+    LaunchedEffect(c.index, c.items) { c.overlay = true; c.poke++ }
+    LaunchedEffect(item, c.overlay) {
+        while (c.overlay) {
             pos = c.position()
             dur = c.duration()
             delay(500)
@@ -457,24 +499,36 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
 
     fun seekBy(ms: Long) {
         c.seekTo((c.position() + ms).coerceAtLeast(0))
-        poke++
+        c.poke++
     }
 
     // Foldables / tablets (Pixel Fold open): video on one side, channel presets on the other.
-    val bigScreen = LocalConfiguration.current.smallestScreenWidthDp >= 600
+    val bigScreen = !Tv.on && LocalConfiguration.current.smallestScreenWidthDp >= 600
     // Follows the screen (unfold = panel on, fold = off) until you tap the panel button yourself.
     var presetsChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var lastBigScreen by rememberSaveable { mutableStateOf(bigScreen) }
     if (bigScreen != lastBigScreen) { lastBigScreen = bigScreen; presetsChoice = null }
-    val showPresets = presetsChoice ?: bigScreen
+    val showPresets = if (Tv.on) c.tvPanel else presetsChoice ?: bigScreen
     // Double-tap the video to fill the screen; double-tap again to go back to the split layout.
     var fullscreen by rememberSaveable { mutableStateOf(false) }
     val panelOn = showPresets && !inPip && c.isLive && c.pid.isNotEmpty() && !fullscreen
 
-    val panelWidth = if (bigScreen) 320.dp else 260.dp
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
+    // On a TV something always has to hold the remote's focus: the buttons, the panel, or the video itself.
+    val videoFocus = remember { FocusRequester() }
+    val playFocus = remember { FocusRequester() }
+    if (Tv.on) LaunchedEffect(c.inControls, c.tvPanel, c.error, item.kind) {
+        withFrameNanos { }
+        runCatching {
+            if (c.inControls) playFocus.requestFocus() else if (!panelOn && c.error == null) videoFocus.requestFocus()
+        }
+    }
+
+    val panelWidth = if (bigScreen) 320.dp else if (Tv.on) 300.dp else 260.dp
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Color.Black).then(if (Tv.on) Modifier.focusRequester(videoFocus).focusable() else Modifier)
+    ) {
     // Landscape: video on top, presets underneath. Portrait: video and presets side by side.
-    val stacked = maxWidth > maxHeight
+    val stacked = maxWidth > maxHeight && !Tv.on
     val videoHeight = minOf(maxWidth * 9f / 16f, maxHeight * 0.62f)
     val videoModifier = when {
         !panelOn -> Modifier.fillMaxSize()
@@ -486,6 +540,8 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
+                    isFocusable = false
+                    descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
                     setKeepContentOnPlayerReset(true)
                     player = c.player
@@ -502,13 +558,13 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                     .fillMaxSize()
                     .pointerInput(c.isLive, showPresets, c.pid) {
                         detectTapGestures(
-                            onTap = { overlay = !overlay; poke++ },
+                            onTap = { c.overlay = !c.overlay; c.poke++ },
                             onDoubleTap = { off ->
                                 if (c.isLive && showPresets && c.pid.isNotEmpty()) {
                                     fullscreen = !fullscreen
                                 } else if (!c.isLive) {
                                     seekBy(if (off.x > size.width / 2) 10_000 else -10_000)
-                                    overlay = true
+                                    c.overlay = true
                                 }
                             },
                         )
@@ -553,7 +609,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                 Text(err, color = Pal.Muted, fontSize = 15.sp, textAlign = TextAlign.Center)
                 Spacer(Modifier.height(16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(onClick = { c.playCurrent() }, colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) { Text("Retry") }
+                    Button(onClick = { c.playCurrent() }, modifier = Modifier.tvFocus(rememberFocusMemory(), "retry", first = true), colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) { Text("Retry") }
                     if (c.isLive && c.items.size > 1) TextButton(onClick = { c.step(1) }) { Text("Next channel", color = Color.White) }
                 }
             }
@@ -569,13 +625,15 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
         }
 
         if (!inPip) {
-            AnimatedVisibility(visible = overlay, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
-                Box(Modifier.fillMaxSize()) {
+            AnimatedVisibility(visible = c.overlay && !(Tv.on && panelOn), enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+                // The channel banner shows on its own when the channel changes; its buttons only take
+                // the remote after you press OK.
+                Box(Modifier.fillMaxSize().then(if (Tv.on) Modifier.focusProperties { if (!c.inControls) canFocus = false } else Modifier)) {
                     Box(
                         Modifier.fillMaxWidth().height(120.dp)
                             .background(Brush.verticalGradient(listOf(Color(0x99000000), Color.Transparent)))
                     )
-                    CircleButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", Modifier.align(Alignment.TopStart).padding(20.dp), onBack)
+                    if (!Tv.on) CircleButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", Modifier.align(Alignment.TopStart).padding(20.dp), onBack)
 
                     Row(Modifier.align(Alignment.TopEnd).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (CastManager.available && !c.isLocal) {
@@ -597,7 +655,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                     if (favType != null && c.pid.isNotEmpty()) {
                         val fav = item.id in favs
                         IconButton(
-                            onClick = { Repo.prefs.toggleFavorite(c.pid, favType, item.id); poke++ },
+                            onClick = { Repo.prefs.toggleFavorite(c.pid, favType, item.id); c.poke++ },
                             modifier = Modifier.size(60.dp),
                         ) {
                             Icon(
@@ -610,7 +668,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                     }
 
                     val last = c.lastChannel
-                    if (c.isLive && (c.items.size > 1 || last != null)) {
+                    if (!Tv.on && c.isLive && (c.items.size > 1 || last != null)) { // a TV remote changes channel with up and down
                         Column(Modifier.align(Alignment.CenterEnd).padding(end = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             if (c.items.size > 1) CircleButton(Icons.Filled.KeyboardArrowUp, "Previous channel") { c.step(-1) }
                             if (last != null) CircleButton(Icons.Filled.SwapVert, "Back to ${last.name}") { c.flipChannel() }
@@ -619,7 +677,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                     }
 
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                        if (!c.isLive && dur > 0) SeekRow(pos, dur) { c.seekTo(it); poke++ }
+                        if (!c.isLive && dur > 0) SeekRow(c, c.seekTarget ?: pos, dur) { c.seekTo(it); c.poke++ }
 
                         BoxWithConstraints(Modifier.fillMaxWidth().background(Color(0xE6141414)).padding(horizontal = 16.dp, vertical = 10.dp)) {
                         val narrow = maxWidth < 620.dp
@@ -630,7 +688,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                                 Column(Modifier.weight(1f)) {
                                     Text(item.name, color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.SemiBold,
                                         maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
-                                    Text(subtitleFor(item, c.isLive, epg, pos, dur), color = Pal.Blue, fontSize = 16.sp,
+                                    Text(subtitleFor(item, c.isLive, epg, c.seekTarget ?: pos, dur), color = Pal.Blue, fontSize = 16.sp,
                                         maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
                                 }
                             }
@@ -642,8 +700,8 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                             if (!narrow) titleBlock(Modifier.weight(1f))
                             if (c.isLive && epg.isNotEmpty()) BarButton(Icons.Filled.Schedule, "Programme guide") { showGuide = true }
                             if (!c.isLive) BarButton(Icons.Filled.Replay10, "Back 10 seconds") { seekBy(-10_000) }
-                            BarButton(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (c.isPlaying) "Pause" else "Play", big = true) {
-                                c.togglePlay(); poke++
+                            BarButton(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (c.isPlaying) "Pause" else "Play", big = true, modifier = Modifier.focusRequester(playFocus)) {
+                                c.togglePlay(); c.poke++
                             }
                             if (!c.isLive) BarButton(Icons.Filled.Forward10, "Forward 10 seconds") { seekBy(10_000) }
                             if (!c.casting) BarButton(Icons.Filled.AspectRatio, "Aspect ratio", tint = Pal.Yellow) {
@@ -652,14 +710,18 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                                     AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_FILL to "Stretch"
                                     else -> AspectRatioFrameLayout.RESIZE_MODE_FIT to "Fit"
                                 }
-                                resize = mode; resizeLabel = label; poke++
+                                resize = mode; resizeLabel = label; c.poke++
                             }
-                            if (!c.casting) BarButton(Icons.Filled.PictureInPictureAlt, "Picture in picture") { onPip() }
+                            if (!c.casting && onPip != null) BarButton(Icons.Filled.PictureInPictureAlt, "Picture in picture") { onPip() }
+                            if (Tv.on && c.isLive && last != null) BarButton(Icons.Filled.SwapVert, "Back to ${last.name}") { c.flipChannel() }
                             if (c.isLive && c.pid.isNotEmpty()) {
                                 BarButton(Icons.Filled.Dashboard, if (showPresets) "Hide presets" else "Show presets",
-                                    tint = if (showPresets) Pal.Red else Color.White) { presetsChoice = !showPresets || fullscreen; fullscreen = false; poke++ }
+                                    tint = if (showPresets) Pal.Red else Color.White) {
+                                    if (Tv.on) { c.tvPanel = true; c.hideControls() }
+                                    else { presetsChoice = !showPresets || fullscreen; fullscreen = false; c.poke++ }
+                                }
                             }
-                            if (!c.casting) BarButton(Icons.Filled.Subtitles, "Subtitles and audio") { showTracks = true }
+                            if (!c.casting) BarButton(Icons.Filled.Subtitles, "Subtitles and audio") { c.showTracks = true }
                         }
                         }
                         }
@@ -677,7 +739,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
         }
     }
 
-    if (showTracks) TracksDialog(c) { showTracks = false }
+    if (c.showTracks) TracksDialog(c) { c.showTracks = false }
     if (showCast) CastDialog { showCast = false }
     if (showSleep) SleepDialog(c, epg) { showSleep = false }
     if (showGuide) GuideDialog(item.name, epg) { showGuide = false }
@@ -707,14 +769,15 @@ private fun CircleButton(icon: ImageVector, desc: String, modifier: Modifier = M
 }
 
 @Composable
-private fun BarButton(icon: ImageVector, desc: String, big: Boolean = false, tint: Color = Color.White, onClick: () -> Unit) {
-    IconButton(onClick = onClick, modifier = Modifier.size(52.dp)) {
+private fun BarButton(icon: ImageVector, desc: String, big: Boolean = false, tint: Color = Color.White, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = modifier.size(52.dp)) {
         Icon(icon, desc, tint = tint, modifier = Modifier.size(if (big) 36.dp else 28.dp))
     }
 }
 
 @Composable
-private fun SeekRow(pos: Long, dur: Long, onSeek: (Long) -> Unit) {
+private fun SeekRow(c: PlayerController, pos: Long, dur: Long, onSeek: (Long) -> Unit) {
+    if (Tv.on) { TvSeekRow(c, pos, dur); return }
     var dragging by remember { mutableStateOf<Float?>(null) }
     val frac = dragging ?: (pos.toFloat() / dur).coerceIn(0f, 1f)
     Row(
@@ -730,6 +793,34 @@ private fun SeekRow(pos: Long, dur: Long, onSeek: (Long) -> Unit) {
             modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
         )
         Text(fmtMs(dur), color = Color.White, fontSize = 13.sp)
+    }
+}
+
+/** Left and right skip back and forward while this has focus; holding the button goes faster. */
+@Composable
+private fun TvSeekRow(c: PlayerController, pos: Long, dur: Long) {
+    val source = remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val frac = (pos.toFloat() / dur).coerceIn(0f, 1f)
+    Row(
+        Modifier.fillMaxWidth().background(Color(0x99000000))
+            .onPreviewKeyEvent {
+                val e = it.nativeKeyEvent
+                val dir = when (e.keyCode) { KeyEvent.KEYCODE_DPAD_LEFT -> -1; KeyEvent.KEYCODE_DPAD_RIGHT -> 1; else -> 0 }
+                if (dir != 0 && e.action == KeyEvent.ACTION_DOWN) c.nudge(dir * skipFor(e.repeatCount))
+                dir != 0
+            }
+            .clickable(source, null) { c.togglePlay(); c.poke++ }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(fmtMs(pos), color = if (focused) Pal.Yellow else Color.White, fontSize = 15.sp)
+        Box(Modifier.weight(1f).padding(horizontal = 14.dp).height(16.dp), contentAlignment = Alignment.CenterStart) {
+            val h = if (focused) 8.dp else 4.dp
+            Box(Modifier.fillMaxWidth().height(h).clip(CircleShape).background(Color(0x55FFFFFF)))
+            Box(Modifier.fillMaxWidth(frac).height(h).clip(CircleShape).background(if (focused) Pal.Yellow else Pal.Red))
+        }
+        Text(fmtMs(dur), color = Color.White, fontSize = 15.sp)
     }
 }
 
@@ -792,7 +883,7 @@ private fun TrackOption(label: String, selected: Boolean, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RadioButton(selected = selected, onClick = onClick, colors = RadioButtonDefaults.colors(selectedColor = Pal.Red))
+        RadioButton(selected = selected, onClick = if (Tv.on) null else onClick, modifier = if (Tv.on) Modifier.padding(12.dp) else Modifier, colors = RadioButtonDefaults.colors(selectedColor = Pal.Red))
         Text(label, color = Color.White)
     }
 }
@@ -808,7 +899,7 @@ private fun GuideDialog(channel: String, epg: List<EpgEntry>, onDismiss: () -> U
             LazyColumn(Modifier.heightIn(max = 360.dp)) {
                 items(epg.filter { it.end > now }) { e ->
                     val onNow = e.start <= now
-                    Column(Modifier.padding(vertical = 8.dp)) {
+                    Column(Modifier.tvReadable().padding(8.dp)) {
                         Text(
                             "${fmtTime(e.start)} – ${fmtTime(e.end)}${if (onNow) "  ·  ON NOW" else ""}",
                             color = if (onNow) Pal.Blue else Pal.Muted, fontSize = 13.sp,

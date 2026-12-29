@@ -299,7 +299,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
 
     private fun notification(dlId: String, name: String, done: Long, total: Long): ForegroundInfo {
         val nm = applicationContext.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel("downloads", "Downloads", NotificationManager.IMPORTANCE_LOW))
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel("downloads", "Downloads", NotificationManager.IMPORTANCE_LOW))
         val pct = if (total > 0) (done * 100 / total).toInt() else 0
         val others = Downloads.pending().count { it.id != dlId }
         val waiting = if (others > 0) " · $others more waiting" else ""

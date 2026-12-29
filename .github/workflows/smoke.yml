@@ -1,0 +1,61 @@
+name: Emulator tests
+on:
+  push:
+    branches: [ "dev/**" ]
+permissions:
+  contents: read
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { cache-read-only: false }
+      - name: Compile
+        run: ./gradlew assembleDebug assembleDebugAndroidTest lintVitalRelease
+      - name: Media
+        run: |
+          sudo apt-get update -q >/dev/null; sudo apt-get install -yq ffmpeg >/dev/null; mkdir -p smoke/media; cd smoke/media
+          E="-c:v libx264 -profile:v baseline -preset veryfast -pix_fmt yuv420p -g 50 -c:a aac -loglevel error"
+          ffmpeg -f lavfi -i testsrc2=s=640x360:r=25 -f lavfi -i sine=440 -t 120 $E -movflags faststart movie.mp4
+          ffmpeg -f lavfi -i testsrc=s=640x360:r=25 -f lavfi -i sine=300 -t 60 $E -movflags faststart ep.mp4
+          ffmpeg -i movie.mp4 -c copy -bsf:v h264_mp4toannexb -hls_time 4 -hls_list_size 0 -hls_segment_filename 'seg%03d.ts' -loglevel error live.m3u8; ls | wc -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kit
+          retention-days: 2
+          path: |
+            app/build/outputs/apk
+            smoke/media
+  run:
+    needs: compile
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: phone, api: 34, target: google_apis, arch: x86_64, profile: pixel_7, test: SmokeTest, shot: 560 }
+          - { name: tv-fireos8, api: 30, target: android-tv, arch: x86, profile: tv_1080p, test: TvTest, shot: 760 }
+          - { name: tv-fireos6, api: 25, target: android-tv, arch: x86, profile: tv_1080p, test: TvTest, shot: 760 }
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kit }
+      - name: KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+      - name: Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env: { SHOT: "${{ matrix.shot }}" }
+        with:
+          api-level: ${{ matrix.api }}
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          disable-animations: true
+          script: bash ./smoke/run.sh ${{ matrix.test }}

@@ -11,12 +11,13 @@ android {
 
     defaultConfig {
         applicationId = "com.streambox.app"
-        minSdk = 26
+        minSdk = 25 // Fire OS 6
         targetSdk = 35
         // GitHub sets BUILD_NUMBER so each cloud build installs as an update over the last one.
         val build = (System.getenv("BUILD_NUMBER") ?: "1").toInt()
         versionCode = build
         versionName = "1.0.$build"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     // GitHub builds sign with your key from the repo's Actions secrets, so every version
@@ -41,9 +42,13 @@ android {
             signingConfig = signingConfigs.getByName(if (hasReleaseKey) "streambox" else "debug")
         }
     }
+    // Fail the build if code uses something older Fire TV Sticks don't have.
+    lint { fatal += "NewApi" }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        isCoreLibraryDesugaringEnabled = true // java.time on Fire OS 6
     }
     kotlinOptions {
         jvmTarget = "17"
@@ -78,6 +83,13 @@ dependencies {
     // Chromecast
     implementation("com.google.android.gms:play-services-cast-framework:21.5.0")
     implementation("androidx.mediarouter:mediarouter:1.7.0")
+
+    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    implementation("com.google.zxing:core:3.5.3") // draws the TV setup QR code
+
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 
     implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

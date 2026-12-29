@@ -34,6 +34,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.work.ExistingPeriodicWorkPolicy
+import com.streambox.app.Tv
+import com.streambox.app.rememberFocusMemory
+import com.streambox.app.remoteTextField
+import com.streambox.app.tvFocus
 import com.streambox.app.data.AlertMatch
 import com.streambox.app.data.Alerts
 import com.streambox.app.data.Repo
@@ -90,14 +94,16 @@ fun AlertsScreen(pid: String, onBack: () -> Unit) {
         LazyColumn(contentPadding = PaddingValues(bottom = 32.dp)) {
             item {
                 Text(
-                    "Get a notification ${com.streambox.app.data.AlertAlarms.MINUTES_BEFORE} minutes before a game or show starts, " +
+                    if (Tv.on) "A message appears ${com.streambox.app.data.AlertAlarms.MINUTES_BEFORE} minutes before a game or show starts, while Streambox is open. " +
+                        "For alerts at any other time, add the same topics on your phone. The guide is checked every few hours."
+                    else "Get a notification ${com.streambox.app.data.AlertAlarms.MINUTES_BEFORE} minutes before a game or show starts, " +
                         "with the channels it's on. The guide is checked every few hours.",
                     color = Pal.Muted, fontSize = 14.sp,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
                 )
             }
 
-            if (!canNotify) item {
+            if (!canNotify && !Tv.on) item {
                 Banner("Notifications are off for Streambox, so alerts can't appear.", "Allow") {
                     askNotifications()
                     if (Build.VERSION.SDK_INT >= 33) {
@@ -108,7 +114,7 @@ fun AlertsScreen(pid: String, onBack: () -> Unit) {
                     }
                 }
             }
-            if (canNotify && !exactOk && Build.VERSION.SDK_INT >= 31) item {
+            if (canNotify && !exactOk && !Tv.on && Build.VERSION.SDK_INT >= 31) item {
                 Banner("Alerts may arrive a few minutes late. Allow exact timing so they land right on time.", "Allow") {
                     runCatching {
                         ctx.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:${ctx.packageName}")))
@@ -127,6 +133,11 @@ fun AlertsScreen(pid: String, onBack: () -> Unit) {
                     Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val toggle = { on: Boolean -> Repo.prefs.setTopicEnabled(t.id, on); if (on) Alerts.scanNow(ctx) }
+                    Row(
+                        Modifier.weight(1f).then(if (Tv.on) Modifier.clickable { toggle(!t.enabled) }.padding(6.dp) else Modifier),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                     Column(Modifier.weight(1f)) {
                         Text(t.label, color = Color.White, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val n = matches.count { it.topicId == t.id && it.pid == pid && it.end > now }
@@ -137,16 +148,17 @@ fun AlertsScreen(pid: String, onBack: () -> Unit) {
                     }
                     Switch(
                         checked = t.enabled,
-                        onCheckedChange = { Repo.prefs.setTopicEnabled(t.id, it); if (it) Alerts.scanNow(ctx) },
+                        onCheckedChange = if (Tv.on) null else toggle,
                         colors = SwitchDefaults.colors(checkedTrackColor = Pal.Red),
                     )
+                    }
                     IconButton(onClick = { Repo.prefs.removeTopic(t.id) }) {
                         Icon(Icons.Filled.Delete, "Remove ${t.label}", tint = Pal.Red)
                     }
                 }
             }
             item {
-                OutlinedButton(onClick = { adding = true }, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+                OutlinedButton(onClick = { adding = true }, modifier = Modifier.tvFocus(rememberFocusMemory(), "add", first = topics.isEmpty()).padding(horizontal = 20.dp, vertical = 8.dp)) {
                     Icon(Icons.Filled.Add, null, tint = Color.White)
                     Spacer(Modifier.width(8.dp))
                     Text("Add topic", color = Color.White)
@@ -173,7 +185,8 @@ fun AlertsScreen(pid: String, onBack: () -> Unit) {
             }
             items(upcoming, key = { it.key }) { m -> MatchRow(m, pid) }
             if (events.any { it.pid == pid }) item {
-                Text("Programmes you saved with the heart in the guide show as \"Saved from the guide\". Tap the heart there again to remove one.",
+                Text(if (Tv.on) "Programmes you saved in the guide show as \"Saved from the guide\". Hold OK on one there to remove it."
+                    else "Programmes you saved with the heart in the guide show as \"Saved from the guide\". Tap the heart there again to remove one.",
                     color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
             }
 
@@ -194,11 +207,11 @@ fun AlertsScreen(pid: String, onBack: () -> Unit) {
                     }
                     Switch(
                         checked = wifiOnly,
-                        onCheckedChange = {
+                        onCheckedChange = if (Tv.on) null else ({
                             wifiOnly = it
                             Repo.prefs.alertsWifiOnly = it
                             Alerts.ensurePeriodic(ctx, ExistingPeriodicWorkPolicy.UPDATE)
-                        },
+                        }),
                         colors = SwitchDefaults.colors(checkedTrackColor = Pal.Red),
                     )
                 }
@@ -293,7 +306,7 @@ private fun AddTopicDialog(onDismiss: () -> Unit, onAdd: (Topic) -> Unit) {
                         singleLine = true,
                         textStyle = TextStyle(color = Color.White, fontSize = 17.sp),
                         cursorBrush = SolidColor(Pal.Red),
-                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2A2A)).padding(12.dp),
+                        modifier = Modifier.weight(1f).remoteTextField().clip(RoundedCornerShape(8.dp)).background(Color(0xFF2A2A2A)).padding(12.dp),
                         decorationBox = { inner ->
                             Box { if (text.isEmpty()) Text("Show, team or keyword", color = Color(0xFF777777), fontSize = 17.sp); inner() }
                         },

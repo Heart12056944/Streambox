@@ -2,6 +2,7 @@ package com.streambox.app.ui
 
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -30,6 +31,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.streambox.app.Tv
+import com.streambox.app.rememberFocusMemory
+import com.streambox.app.tvFocus
+import com.streambox.app.tvReadable
 import com.streambox.app.data.Downloads
 import com.streambox.app.data.Episode
 import com.streambox.app.data.Repo
@@ -49,7 +54,7 @@ private fun DetailHeader(
     isFav: Boolean,
     onFav: () -> Unit,
 ) {
-    Box(Modifier.fillMaxWidth().height(300.dp)) {
+    Box(Modifier.fillMaxWidth().height(if (Tv.on) 220.dp else 300.dp)) {
         AsyncImage(
             model = backdrop ?: poster,
             contentDescription = null,
@@ -62,7 +67,7 @@ private fun DetailHeader(
             )
         )
         Row(Modifier.statusBarsPadding().padding(8.dp).fillMaxWidth()) {
-            IconButton(onClick = onBack, modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x66000000))) {
+            if (!Tv.on) IconButton(onClick = onBack, modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0x66000000))) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
             }
             Spacer(Modifier.weight(1f))
@@ -93,7 +98,7 @@ private fun meta(vararg parts: String?) = parts.filterNot { it.isNullOrBlank() }
 @Composable
 private fun Section(label: String, body: String?) {
     if (body.isNullOrBlank()) return
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    Column(Modifier.tvReadable().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(label, color = Pal.Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(4.dp))
         Text(body, color = Color.White, fontSize = 15.sp, lineHeight = 21.sp)
@@ -134,7 +139,7 @@ fun MovieDetailScreen(pid: String, id: String, onBack: () -> Unit) {
                     onClick = { start() },
                     colors = ButtonDefaults.buttonColors(containerColor = Pal.Red),
                     shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.weight(1f).height(54.dp),
+                    modifier = Modifier.weight(1f).height(54.dp).tvFocus(rememberFocusMemory(), "play", first = true),
                 ) {
                     Icon(Icons.Filled.PlayArrow, null)
                     Spacer(Modifier.width(8.dp))
@@ -190,7 +195,8 @@ fun SeriesDetailScreen(pid: String, id: String, onBack: () -> Unit) {
         item to client.seriesInfo(id)
     }
     val favs by Repo.prefs.favoritesFlow(pid, "series").collectAsState(initial = emptySet())
-    var season by remember { mutableStateOf<Int?>(null) }
+    var season by rememberSaveable { mutableStateOf<Int?>(null) }
+    val mem = rememberFocusMemory()
 
     LoaderBody(loader) { (item, info) ->
         val seasons = info.seasons.keys.toList()
@@ -235,8 +241,11 @@ fun SeriesDetailScreen(pid: String, id: String, onBack: () -> Unit) {
                     onFav = { Repo.prefs.toggleFavorite(pid, "series", id) },
                 )
             }
-            item { Section("Plot", info.plot ?: item?.plot) }
-            item { Section("Cast", info.cast) }
+            // On a TV the episodes come first, so they're on screen without scrolling past text.
+            if (!Tv.on) {
+                item { Section("Plot", info.plot ?: item?.plot) }
+                item { Section("Cast", info.cast) }
+            }
             if (seasons.isEmpty()) {
                 item {
                     Text("No episodes yet.", color = Pal.Muted, modifier = Modifier.padding(16.dp))
@@ -249,6 +258,7 @@ fun SeriesDetailScreen(pid: String, id: String, onBack: () -> Unit) {
                     ) {
                         items(seasons) { s ->
                             FilterChip(
+                                modifier = Modifier.tvFocus(mem, "s$s", first = s == current),
                                 selected = s == current,
                                 onClick = { season = s },
                                 label = { Text("Season $s") },
@@ -269,20 +279,26 @@ fun SeriesDetailScreen(pid: String, id: String, onBack: () -> Unit) {
                     }
                 }
                 items(episodes, key = { it.id }) { e ->
-                    EpisodeRow(e, progress.firstOrNull { it.same(pid, "episode", e.id) }?.fraction ?: 0f, onPlay = { playEpisode(e) }) {
+                    EpisodeRow(e, progress.firstOrNull { it.same(pid, "episode", e.id) }?.fraction ?: 0f, Modifier.tvFocus(mem, "e${e.id}"), onPlay = { playEpisode(e) }) {
                         askNotifications()
                         val r = request(e)
                         toastAdded(ctx, Downloads.enqueue(ctx, r.url, r.name, r.ext, r.icon))
                     }
                 }
             }
+            if (Tv.on) {
+                item { Section("Plot", info.plot ?: item?.plot) }
+                item { Section("Cast", info.cast) }
+            }
         }
     }
 }
 
 @Composable
-private fun EpisodeRow(e: Episode, watched: Float, onPlay: () -> Unit, onDownload: () -> Unit) {
-    FocusCard(onPlay, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 5.dp)) {
+private fun EpisodeRow(e: Episode, watched: Float, modifier: Modifier, onPlay: () -> Unit, onDownload: () -> Unit) {
+    CardWithButton(onPlay, modifier, vertical = 5.dp, button = {
+        IconButton(onClick = onDownload) { Icon(Icons.Filled.Download, "Download episode", tint = Color.White) }
+    }) { button ->
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box {
                 NetImage(
@@ -298,7 +314,25 @@ private fun EpisodeRow(e: Episode, watched: Float, onPlay: () -> Unit, onDownloa
                 e.duration?.let { Text(it, color = Pal.Muted, fontSize = 13.sp) }
                 e.plot?.let { Text(it, color = Pal.Muted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
             }
-            IconButton(onClick = onDownload) { Icon(Icons.Filled.Download, "Download episode", tint = Color.White) }
+            button()
         }
+    }
+}
+
+/**
+ * A card with its own button. On a phone the button sits inside the card; on a TV it sits beside it,
+ * because a remote can't step inside something it can also press.
+ */
+@Composable
+fun CardWithButton(
+    onClick: () -> Unit, modifier: Modifier, vertical: androidx.compose.ui.unit.Dp,
+    button: @Composable () -> Unit, content: @Composable (inside: @Composable () -> Unit) -> Unit,
+) {
+    if (!Tv.on) {
+        FocusCard(onClick, modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = vertical)) { content(button) }
+    } else Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = vertical), verticalAlignment = Alignment.CenterVertically) {
+        FocusCard(onClick, modifier.weight(1f)) { content { } }
+        Spacer(Modifier.width(8.dp))
+        button()
     }
 }

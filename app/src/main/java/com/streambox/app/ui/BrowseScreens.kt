@@ -4,7 +4,6 @@ package com.streambox.app.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
@@ -44,7 +43,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.streambox.app.Tv
 import com.streambox.app.data.Category
+import com.streambox.app.rememberFocusMemory
+import com.streambox.app.tvFocus
 import com.streambox.app.data.LiveStream
 import com.streambox.app.data.Repo
 import com.streambox.app.data.XtreamClient
@@ -89,18 +91,19 @@ fun CategoriesScreen(pid: String, type: String, onBack: () -> Unit, onOpen: (Str
             }
         }
         LoaderBody(loader) { (cats, _) ->
-            LazyColumn(contentPadding = PaddingValues(bottom = 24.dp)) {
-                item { CategoryRow("All") { onOpen(CAT_ALL) } }
-                item { CategoryRow("⭐  Favorites (${favs.size})") { onOpen(CAT_FAV) } }
-                if (type != "series") item { CategoryRow("🕘  Recently watched") { onOpen(CAT_RECENT) } }
-                items(cats, key = { it.id }) { c -> CategoryRow(c.name) { onOpen(c.id) } }
+            val mem = rememberFocusMemory()
+            LazyColumn(state = rememberLazyListState(), contentPadding = PaddingValues(bottom = 24.dp)) {
+                item { CategoryRow("All", Modifier.tvFocus(mem, CAT_ALL, first = true)) { onOpen(CAT_ALL) } }
+                item { CategoryRow("⭐  Favorites (${favs.size})", Modifier.tvFocus(mem, CAT_FAV)) { onOpen(CAT_FAV) } }
+                if (type != "series") item { CategoryRow("🕘  Recently watched", Modifier.tvFocus(mem, CAT_RECENT)) { onOpen(CAT_RECENT) } }
+                items(cats, key = { it.id }) { c -> CategoryRow(c.name, Modifier.tvFocus(mem, c.id)) { onOpen(c.id) } }
             }
         }
     }
 }
 
 @Composable
-private fun CategoryRow(text: String, onClick: () -> Unit) {
+private fun CategoryRow(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
     Text(
@@ -109,7 +112,7 @@ private fun CategoryRow(text: String, onClick: () -> Unit) {
         fontSize = 21.sp,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .background(if (focused) Pal.CardFocused else Color.Transparent)
             .clickable(interactionSource = src, indication = androidx.compose.foundation.LocalIndication.current, onClick = onClick)
@@ -262,6 +265,7 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
         list.applySort(s.sort, { it.name }, { it.added })
     }
 
+    val mem = rememberFocusMemory()
     fun playAt(i: Int) {
         val fmt = Repo.prefs.liveFormat
         ctx.play(pid, shown.map {
@@ -276,7 +280,7 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                 shown.isEmpty() -> MessageView(
                     Icons.Filled.Tv,
                     if (s.query.isNotBlank()) "No channels match \"${s.query}\"" else "Nothing here yet",
-                    if (catId == CAT_FAV && s.query.isBlank()) "Long-press a channel to add it to favourites." else null,
+                    if (catId == CAT_FAV && s.query.isBlank()) { if (Tv.on) "Hold OK on a channel to add it to favourites." else "Long-press a channel to add it to favourites." } else null,
                 )
                 s.guide -> EpgGuide(
                     pid = pid,
@@ -284,6 +288,7 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                     client = client,
                     favs = favs,
                     listState = listState,
+                    focus = mem,
                     onPlay = { playAt(it) },
                     onToggleFav = { toggleFav(ctx, pid, "live", it.id, it.name) },
                     onAlert = { title ->
@@ -304,12 +309,12 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
-                        ChannelTile(ch, client, ch.id in favs, { playAt(i) }) { toggleFav(ctx, pid, "live", ch.id, ch.name) }
+                        ChannelTile(ch, client, ch.id in favs, Modifier.tvFocus(mem, ch.id, i == 0), { playAt(i) }) { toggleFav(ctx, pid, "live", ch.id, ch.name) }
                     }
                 }
                 else -> LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
                     itemsIndexed(shown, key = { _, c -> c.id }) { i, ch ->
-                        ChannelRow(ch, client, ch.id in favs, { playAt(i) }) { toggleFav(ctx, pid, "live", ch.id, ch.name) }
+                        ChannelRow(ch, client, ch.id in favs, Modifier.tvFocus(mem, ch.id, i == 0), { playAt(i) }) { toggleFav(ctx, pid, "live", ch.id, ch.name) }
                     }
                 }
             }
@@ -318,15 +323,14 @@ fun LiveChannelsScreen(pid: String, catId: String, onBack: () -> Unit) {
 }
 
 @Composable
-private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
-    FocusCard(onClick, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong) {
+private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
+    FocusCard(onClick, modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             NetImage(ch.icon, Modifier.size(width = 76.dp, height = 76.dp).clip(RoundedCornerShape(4.dp)))
             Spacer(Modifier.width(16.dp))
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(ch.name, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Medium,
-                        maxLines = 1, modifier = Modifier.weight(1f, fill = false).basicMarquee(iterations = Int.MAX_VALUE))
+                    SlidingText(ch.name, Color.White, 18.sp, Modifier.weight(1f, fill = false), FontWeight.Medium)
                     if (fav) {
                         Spacer(Modifier.width(6.dp))
                         Icon(Icons.Filled.Favorite, "Remove from favourites", tint = Pal.Pink,
@@ -341,8 +345,8 @@ private fun ChannelRow(ch: LiveStream, client: XtreamClient, fav: Boolean, onCli
 }
 
 @Composable
-private fun ChannelTile(ch: LiveStream, client: XtreamClient, fav: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
-    FocusCard(onClick, Modifier.fillMaxWidth(), onLongClick = onLong) {
+private fun ChannelTile(ch: LiveStream, client: XtreamClient, fav: Boolean, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
+    FocusCard(onClick, modifier.fillMaxWidth(), onLongClick = onLong) {
         Column(Modifier.padding(12.dp)) {
             Box {
                 NetImage(ch.icon, Modifier.fillMaxWidth().height(90.dp).clip(RoundedCornerShape(6.dp)))
@@ -350,7 +354,7 @@ private fun ChannelTile(ch: LiveStream, client: XtreamClient, fav: Boolean, onCl
                     modifier = Modifier.align(Alignment.TopEnd).clip(RoundedCornerShape(50)).background(Color(0x88000000)).clickable(onClick = onLong).padding(6.dp).size(18.dp))
             }
             Spacer(Modifier.height(8.dp))
-            Text(ch.name, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE))
+            SlidingText(ch.name, Color.White, 15.sp, fontWeight = FontWeight.Medium)
             EpgLines(ch, client, max = 1)
         }
     }
@@ -372,13 +376,11 @@ private fun EpgLines(ch: LiveStream, client: XtreamClient, max: Int) {
         upcoming == null -> Text("…", color = Pal.Muted, fontSize = 15.sp)
         upcoming.isEmpty() -> Text("No EPG info", color = Pal.Muted, fontSize = 15.sp)
         else -> upcoming.forEachIndexed { i, e ->
-            Text(
+            SlidingText(
                 "${fmtTime(e.start)} - ${e.title}",
                 color = if (i == 0) Pal.Blue else Pal.Muted,
                 fontSize = if (i == 0) 16.sp else 15.sp,
                 fontWeight = if (i == 0) FontWeight.Medium else FontWeight.Normal,
-                maxLines = 1,
-                modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE),
             )
         }
     }
@@ -408,6 +410,7 @@ fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> U
     }
     val favs by Repo.prefs.favoritesFlow(pid, type).collectAsState(initial = emptySet())
     val s = rememberSaveable(saver = BrowseStateSaver) { BrowseState(grid = true) }
+    val mem = rememberFocusMemory()
     val listState = rememberLazyListState()
     val gridState = rememberLazyGridState()
     val data = loader.value
@@ -436,7 +439,7 @@ fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> U
                 shown.isEmpty() -> MessageView(
                     Icons.Filled.Movie,
                     if (s.query.isNotBlank()) "Nothing matches \"${s.query}\"" else "Nothing here yet",
-                    if (catId == CAT_FAV && s.query.isBlank()) "Long-press a poster to add it to favourites." else null,
+                    if (catId == CAT_FAV && s.query.isBlank()) { if (Tv.on) "Hold OK on a poster to add it to favourites." else "Long-press a poster to add it to favourites." } else null,
                 )
                 s.grid -> LazyVerticalGrid(
                     state = gridState,
@@ -445,13 +448,13 @@ fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> U
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    itemsIndexed(shown, key = { _, p -> p.id }) { _, p ->
-                        PosterTile(p, p.id in favs, { onOpen(p.id) }) { toggleFav(ctx, pid, type, p.id, p.name) }
+                    itemsIndexed(shown, key = { _, p -> p.id }) { i, p ->
+                        PosterTile(p, p.id in favs, Modifier.tvFocus(mem, p.id, i == 0), { onOpen(p.id) }) { toggleFav(ctx, pid, type, p.id, p.name) }
                     }
                 }
                 else -> LazyColumn(state = listState, contentPadding = PaddingValues(vertical = 8.dp)) {
-                    items(shown, key = { it.id }) { p ->
-                        PosterRow(p, p.id in favs, { onOpen(p.id) }) { toggleFav(ctx, pid, type, p.id, p.name) }
+                    itemsIndexed(shown, key = { _, p -> p.id }) { i, p ->
+                        PosterRow(p, p.id in favs, Modifier.tvFocus(mem, p.id, i == 0), { onOpen(p.id) }) { toggleFav(ctx, pid, type, p.id, p.name) }
                     }
                 }
             }
@@ -460,8 +463,8 @@ fun PosterBrowseScreen(pid: String, type: String, catId: String, onBack: () -> U
 }
 
 @Composable
-private fun PosterTile(p: Poster, fav: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
-    FocusCard(onClick, Modifier.fillMaxWidth(), onLongClick = onLong, shape = RoundedCornerShape(10.dp), color = Color.Transparent) {
+private fun PosterTile(p: Poster, fav: Boolean, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
+    FocusCard(onClick, modifier.fillMaxWidth(), onLongClick = onLong, shape = RoundedCornerShape(10.dp), color = Color.Transparent) {
         Column {
             Box {
                 NetImage(
@@ -482,8 +485,8 @@ private fun PosterTile(p: Poster, fav: Boolean, onClick: () -> Unit, onLong: () 
 }
 
 @Composable
-private fun PosterRow(p: Poster, fav: Boolean, onClick: () -> Unit, onLong: () -> Unit) {
-    FocusCard(onClick, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong) {
+private fun PosterRow(p: Poster, fav: Boolean, modifier: Modifier, onClick: () -> Unit, onLong: () -> Unit) {
+    FocusCard(onClick, modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), onLongClick = onLong) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             NetImage(p.image, Modifier.width(60.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)),
                 fallback = Icons.Filled.Movie, contentScale = ContentScale.Crop, background = Color(0xFF1A1A1A))

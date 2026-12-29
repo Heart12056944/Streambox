@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.streambox.app.Tv
 import com.streambox.app.data.ProgressItem
 import com.streambox.app.data.Repo
 import com.streambox.app.data.Updates
@@ -128,7 +129,21 @@ fun ProgressLine(fraction: Float, modifier: Modifier = Modifier) {
     }
 }
 
-fun openUpdate(ctx: Context) {
+/** Starts the update download. A TV usually has no browser, so there it says how to get it instead. */
+@Composable
+fun rememberUpdateAction(): () -> Unit {
+    val ctx = LocalContext.current
+    var how by remember { mutableStateOf(false) }
+    if (how) AlertDialog(
+        onDismissRequest = { how = false },
+        title = { Text("Updating on your ${Tv.name}") },
+        text = { Text("Open the Downloader app and enter the same address or code you used to install Streambox:\n\n${Updates.APK_URL.removePrefix("https://")}\n\nIt installs over this version and keeps everything.") },
+        confirmButton = { TextButton(onClick = { how = false }) { Text("OK") } },
+    )
+    return { if (Tv.on) how = true else openUpdate(ctx) }
+}
+
+private fun openUpdate(ctx: Context) {
     runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Updates.APK_URL))) }
         .onFailure { Toast.makeText(ctx, "Couldn't open your browser", Toast.LENGTH_SHORT).show() }
 }
@@ -140,13 +155,14 @@ fun UpdateNotice() {
     val newer by Updates.newer.collectAsState()
     var dismissed by remember { mutableIntStateOf(Repo.prefs.updateDismissed) }
     val n = newer?.takeIf { it > dismissed } ?: return
+    val get = rememberUpdateAction()
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF14283A)).padding(start = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text("Version 1.0.$n is out", color = Color.White, fontSize = 15.sp, modifier = Modifier.weight(1f))
         TextButton(onClick = { Repo.prefs.updateDismissed = n; dismissed = n }) { Text("Later", color = Pal.Muted) }
-        TextButton(onClick = { openUpdate(ctx) }) { Text("Download", color = Pal.Blue) }
+        TextButton(onClick = get) { Text(if (Tv.on) "How to update" else "Download", color = Pal.Blue) }
     }
 }
 

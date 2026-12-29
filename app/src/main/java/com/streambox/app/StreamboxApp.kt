@@ -6,6 +6,7 @@ import com.streambox.app.data.Repo
 class StreamboxApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        Tv.init(this)
         Repo.init(this)
         com.streambox.app.data.Alerts.ensurePeriodic(this)
         com.streambox.app.data.Downloads.resumePending(this)

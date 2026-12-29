@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -32,6 +33,9 @@ import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import com.streambox.app.MainActivity
+import com.streambox.app.Tv
+import com.streambox.app.rememberFocusMemory
+import com.streambox.app.tvFocus
 import com.streambox.app.data.Backup
 import com.streambox.app.data.BackupFile
 import com.streambox.app.data.Downloads
@@ -56,6 +60,7 @@ fun ReplayChannelsScreen(pid: String, onBack: () -> Unit, onOpen: (String) -> Un
     val loader = rememberLoader(pid) { client.liveStreams().filter { it.hasArchive } }
     var query by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
+    val mem = rememberFocusMemory()
     val searchTitle: (@Composable RowScope.() -> Unit)? =
         if (searching) { { SearchField(query) { query = it } } } else null
 
@@ -71,8 +76,8 @@ fun ReplayChannelsScreen(pid: String, onBack: () -> Unit, onOpen: (String) -> Un
                 MessageView(Icons.Filled.History, "No catch-up channels", "Your provider doesn't offer replay on any channel.")
             } else {
                 LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
-                    items(shown, key = { it.id }) { ch ->
-                        FocusCard({ onOpen(ch.id) }, Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+                    itemsIndexed(shown, key = { _, ch -> ch.id }) { i, ch ->
+                        FocusCard({ onOpen(ch.id) }, Modifier.tvFocus(mem, ch.id, i == 0).fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
                             Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                                 NetImage(ch.icon, Modifier.size(60.dp).clip(RoundedCornerShape(4.dp)))
                                 Spacer(Modifier.width(16.dp))
@@ -99,6 +104,7 @@ fun ReplayGuideScreen(pid: String, streamId: String, onBack: () -> Unit) {
         val oldest = now - ch.archiveDays.coerceAtLeast(1) * 86_400L
         ch to client.fullEpg(streamId).filter { it.end <= now && it.start >= oldest }.sortedByDescending { it.start }
     }
+    val mem = rememberFocusMemory()
     Column(Modifier.fillMaxSize()) {
         AppBar(loader.value?.first?.name ?: "Replay", onBack)
         LoaderBody(loader) { (ch, past) ->
@@ -114,7 +120,7 @@ fun ReplayGuideScreen(pid: String, streamId: String, onBack: () -> Unit) {
                         }
                         items(entries, key = { "${it.start}" }) { e ->
                             Column(
-                                Modifier.fillMaxWidth().clickable {
+                                Modifier.tvFocus(mem, "${e.start}", e === past.first()).fillMaxWidth().clickable {
                                     val minutes = ((e.end - e.start) / 60).coerceAtLeast(1)
                                     ctx.play(pid, listOf(
                                         PlayItem("replay", ch.id, e.title, ch.icon, client.timeshiftUrl(ch.id, e.start, minutes), subtitle = "${ch.name} · ${fmtDate(e.start, "MMM d")} ${fmtTime(e.start)}")
@@ -146,6 +152,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
     var pauseWatching by remember { mutableStateOf(Repo.prefs.pauseDownloadsWhileWatching) }
     var options by remember { mutableStateOf(false) }
     val line = remember(list) { Downloads.pending(list).map { it.id } }
+    val mem = rememberFocusMemory()
     Column(Modifier.fillMaxSize()) {
         AppBar("Downloads", onBack) {
             IconButton(onClick = { options = !options }) { Icon(Icons.Filled.Tune, "Download options", tint = if (options) Pal.Red else Color.White) }
@@ -157,19 +164,24 @@ fun DownloadsScreen(onBack: () -> Unit) {
             }
         }
         if (list.isEmpty()) {
-            MessageView(Icons.Filled.Download, "No downloads", "Open a movie or episode and tap Download to watch it offline.")
+            MessageView(Icons.Filled.Download, "No downloads", if (Tv.on) "Open a movie or episode and choose Download to watch it offline." else "Open a movie or episode and tap Download to watch it offline.")
         } else {
             LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
-                items(list, key = { it.id }) { d ->
+                itemsIndexed(list, key = { _, d -> d.id }) { i, d ->
                     val done = d.status == "done"
-                    FocusCard(
+                    CardWithButton(
                         onClick = {
-                            if (done) {
-                                ctx.play("", listOf(localItem(d)), 0)
+                            if (done) ctx.play("", listOf(localItem(d)), 0)
+                            else if (Tv.on && d.status == "failed") Downloads.retry(ctx, d.id)
+                        },
+                        modifier = Modifier.tvFocus(mem, d.id, i == 0),
+                        vertical = 6.dp,
+                        button = {
+                            IconButton(onClick = { Downloads.remove(ctx, d.id) }) {
+                                Icon(Icons.Filled.Delete, if (done) "Delete download" else "Cancel download", tint = Pal.Red)
                             }
                         },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                    ) {
+                    ) { button ->
                         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             NetImage(d.icon, Modifier.width(54.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(6.dp)),
                                 fallback = Icons.Filled.Movie, contentScale = ContentScale.Crop, background = Color(0xFF1A1A1A))
@@ -184,7 +196,8 @@ fun DownloadsScreen(onBack: () -> Unit) {
                                     }
                                     "failed" -> {
                                         Text(d.error ?: "Download failed", color = Pal.Red, fontSize = 13.sp)
-                                        TextButton(onClick = { Downloads.retry(ctx, d.id) }, contentPadding = PaddingValues(0.dp)) {
+                                        if (Tv.on) Text("Press OK to retry", color = Pal.Blue, fontSize = 13.sp)
+                                        else TextButton(onClick = { Downloads.retry(ctx, d.id) }, contentPadding = PaddingValues(0.dp)) {
                                             Text("Retry", color = Pal.Blue)
                                         }
                                     }
@@ -207,9 +220,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                                 }
                             }
                             if (done) Icon(Icons.Filled.PlayArrow, null, tint = Color.White)
-                            IconButton(onClick = { Downloads.remove(ctx, d.id) }) {
-                                Icon(Icons.Filled.Delete, if (done) "Delete download" else "Cancel download", tint = Pal.Red)
-                            }
+                            button()
                         }
                     }
                 }
@@ -229,7 +240,7 @@ private fun OptionRow(title: String, detail: String, on: Boolean, onChange: (Boo
             Text(detail, color = Pal.Muted, fontSize = 12.sp)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = on, onCheckedChange = onChange, colors = SwitchDefaults.colors(checkedTrackColor = Pal.Red))
+        Switch(checked = on, onCheckedChange = if (Tv.on) null else onChange, colors = SwitchDefaults.colors(checkedTrackColor = Pal.Red))
     }
 }
 
@@ -238,7 +249,8 @@ private fun mb(bytes: Long) = if (bytes >= 1_000_000_000) String.format("%.1f GB
 // ---------- Settings ----------
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit) {
+    val mem = rememberFocusMemory()
     var format by remember { mutableStateOf(Repo.prefs.liveFormat) }
     var use24h by remember { mutableStateOf(Repo.prefs.use24h) }
     var cleared by remember { mutableStateOf(false) }
@@ -248,10 +260,11 @@ fun SettingsScreen(onBack: () -> Unit) {
         Header("Live TV stream format")
         listOf("m3u8" to "HLS (.m3u8) — recommended", "ts" to "MPEG-TS (.ts) — try if channels won't start").forEach { (v, label) ->
             Row(
-                Modifier.fillMaxWidth().clickable { format = v; Repo.prefs.liveFormat = v }.padding(horizontal = 12.dp, vertical = 4.dp),
+                Modifier.tvFocus(mem, v, v == "m3u8").fillMaxWidth().clickable { format = v; Repo.prefs.liveFormat = v }.padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                RadioButton(selected = format == v, onClick = { format = v; Repo.prefs.liveFormat = v },
+                RadioButton(selected = format == v, onClick = if (Tv.on) null else ({ format = v; Repo.prefs.liveFormat = v }),
+                    modifier = if (Tv.on) Modifier.padding(12.dp) else Modifier,
                     colors = RadioButtonDefaults.colors(selectedColor = Pal.Red))
                 Text(label, color = Color.White, fontSize = 16.sp)
             }
@@ -262,7 +275,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text("24-hour clock in the guide", color = Color.White, fontSize = 16.sp, modifier = Modifier.weight(1f))
-            Switch(checked = use24h, onCheckedChange = { use24h = it; Repo.prefs.use24h = it },
+            Switch(checked = use24h, onCheckedChange = if (Tv.on) null else ({ use24h = it; Repo.prefs.use24h = it }),
                 colors = SwitchDefaults.colors(checkedTrackColor = Pal.Red))
         }
         Header("Data")
@@ -275,7 +288,7 @@ fun SettingsScreen(onBack: () -> Unit) {
             OutlinedButton(onClick = { Repo.clearCaches(); cleared = true }) { Text("Refresh", color = Color.White) }
         }
         val ctx = LocalContext.current
-        BackupSection()
+        if (Tv.on) TvSetupSection(onPair) else BackupSection()
         Header("About")
         val version = remember {
             runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
@@ -291,6 +304,7 @@ fun SettingsScreen(onBack: () -> Unit) {
 @Composable
 private fun UpdateRow(version: String) {
     val ctx = LocalContext.current
+    val get = rememberUpdateAction()
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<String?>(null) }
@@ -301,7 +315,7 @@ private fun UpdateRow(version: String) {
             Text(newer?.let { "Version 1.0.$it is out" } ?: result ?: "", color = if (newer != null) Pal.Blue else Pal.Muted, fontSize = 13.sp)
         }
         Spacer(Modifier.width(12.dp))
-        if (newer != null) Button(onClick = { openUpdate(ctx) }, colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) { Text("Download") }
+        if (newer != null) Button(onClick = get, colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) { Text(if (Tv.on) "How to update" else "Download") }
         else OutlinedButton(enabled = !busy, onClick = {
             busy = true
             scope.launch {
@@ -314,6 +328,18 @@ private fun UpdateRow(version: String) {
                 busy = false
             }
         }) { Text(if (busy) "Checking…" else "Check for updates", color = Color.White) }
+    }
+}
+
+/** Fire TV has no file picker, so setup comes straight from the phone instead of a backup file. */
+@Composable
+private fun TvSetupSection(onPair: () -> Unit) {
+    Header("Your phone")
+    Row(Modifier.padding(horizontal = 20.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Copy your profiles, favourites, presets and alerts from Streambox on your phone, or type a login there.",
+            color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Spacer(Modifier.width(12.dp))
+        OutlinedButton(onClick = onPair) { Text("Set up from your phone", color = Color.White) }
     }
 }
 
@@ -359,13 +385,17 @@ private fun BackupSection() {
             text = { Text("From ${fmtDate(b.created / 1000)}, with: $names.\n\nIt replaces the profiles, favourites, presets, alerts, watch progress and settings in the app now. Downloads stay.") },
             confirmButton = { TextButton(onClick = {
                 found = null
-                Backup.restore(ctx, b)
-                // Start again from the first screen with the restored settings.
-                ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                restoreAndRestart(ctx, b)
             }) { Text("Restore", color = Pal.Red) } },
             dismissButton = { TextButton(onClick = { found = null }) { Text("Cancel") } },
         )
     }
+}
+
+/** Restores, then starts again from the first screen with the restored settings. */
+fun restoreAndRestart(ctx: android.content.Context, b: BackupFile) {
+    Backup.restore(ctx, b)
+    ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
 }
 
 @Composable

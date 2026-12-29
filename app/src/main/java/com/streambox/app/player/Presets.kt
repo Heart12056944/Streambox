@@ -29,7 +29,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.streambox.app.FocusMemory
+import com.streambox.app.Tv
 import com.streambox.app.data.LiveStream
+import com.streambox.app.remoteLongPress
+import com.streambox.app.remoteTextField
+import com.streambox.app.tvFocus
 import com.streambox.app.data.Preset
 import com.streambox.app.data.Repo
 import com.streambox.app.ui.NetImage
@@ -44,6 +49,7 @@ fun PresetPanel(c: PlayerController, modifier: Modifier = Modifier) {
     var editing by remember { mutableStateOf<Int?>(null) }
     var picking by remember { mutableStateOf<Int?>(null) }
     val current = c.current
+    val mem = remember { FocusMemory(slots.indexOfFirst { it != null && it.id == current?.id }.takeIf { it >= 0 }?.toString()) }
 
     fun set(i: Int, p: Preset?) {
         Repo.prefs.setPreset(pid, i, p)
@@ -57,7 +63,7 @@ fun PresetPanel(c: PlayerController, modifier: Modifier = Modifier) {
 
     Column(modifier.background(Color(0xFF0E0E0E)).padding(12.dp)) {
         Text("Presets", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-        Text("Tap to switch · long-press to change", color = Pal.Muted, fontSize = 12.sp)
+        Text(if (Tv.on) "OK to switch · hold OK to change" else "Tap to switch · long-press to change", color = Pal.Muted, fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
         LazyVerticalGrid(
             columns = GridCells.Adaptive(130.dp),
@@ -69,6 +75,7 @@ fun PresetPanel(c: PlayerController, modifier: Modifier = Modifier) {
                 PresetButton(
                     number = i + 1,
                     preset = p,
+                    modifier = Modifier.tvFocus(mem, "$i", first = i == 0).remoteLongPress { editing = i },
                     active = p != null && current?.kind == "live" && current?.id == p.id,
                     onClick = { if (p != null) go(p) else editing = i },
                     onLongClick = { editing = i },
@@ -109,16 +116,16 @@ fun PresetPanel(c: PlayerController, modifier: Modifier = Modifier) {
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PresetButton(number: Int, preset: Preset?, active: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
+private fun PresetButton(number: Int, preset: Preset?, active: Boolean, modifier: Modifier, onClick: () -> Unit, onLongClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Column(
-        Modifier
+        modifier
             .fillMaxWidth()
             .height(92.dp)
             .clip(shape)
             .background(if (active) Color(0xFF3A1518) else Color(0xFF1E1E1E))
             .then(if (active) Modifier.border(2.dp, Pal.Red, shape) else Modifier)
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .combinedClickable(onClick = onClick, onLongClick = if (Tv.on) null else onLongClick)
             .padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -162,7 +169,7 @@ private fun ChannelPicker(onDismiss: () -> Unit, onPick: (LiveStream) -> Unit) {
                     singleLine = true,
                     textStyle = TextStyle(color = Color.White, fontSize = 17.sp),
                     cursorBrush = SolidColor(Pal.Red),
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    modifier = Modifier.fillMaxWidth().remoteTextField().clip(RoundedCornerShape(8.dp))
                         .background(Color(0xFF2A2A2A)).padding(12.dp),
                     decorationBox = { inner ->
                         Box { if (query.isEmpty()) Text("Search channels", color = Color(0xFF777777), fontSize = 17.sp); inner() }

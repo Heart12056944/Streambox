@@ -15,6 +15,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -27,22 +30,31 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.streambox.app.data.Repo
+import com.streambox.app.data.SendTarget
 import com.streambox.app.ui.*
 
 class MainActivity : ComponentActivity() {
+    /** Set when the TV's setup page asked this phone to send its profiles. */
+    private val sendTo = mutableStateOf<SendTarget?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         com.streambox.app.player.CastManager.init(this)
         setContent {
-            StreamboxTheme { AppNav() }
+            StreamboxTheme {
+                AppNav()
+                sendTo.value?.let { SendToTvDialog(it) { sendTo.value = null } }
+                TvAlerts()
+            }
         }
-        if (savedInstanceState == null) playFromAlert(intent)
+        if (savedInstanceState == null) { playFromAlert(intent); sendTo.value = SendTarget.from(intent.data) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         playFromAlert(intent)
+        SendTarget.from(intent.data)?.let { sendTo.value = it }
     }
 
     /** A watch-alert notification was tapped: start the channel it named. */
@@ -83,13 +95,18 @@ fun AppNav() {
         else nav.navigate("profiles") { popUpTo(nav.graph.id) { inclusive = true } }
     }
 
-    Column(Modifier.fillMaxSize().background(Color.Black).navigationBarsPadding().imePadding()) {
+    Column(
+        Modifier.fillMaxSize().background(Color.Black)
+            .then(if (Tv.on) Modifier.padding(horizontal = 36.dp, vertical = 16.dp) else Modifier) // some TVs cut off the edges
+            .navigationBarsPadding().imePadding()
+    ) {
         NavHost(navController = nav, startDestination = start, modifier = Modifier.weight(1f)) {
 
             composable("profiles") {
                 ProfilesScreen(
                     onOpen = { nav.navigate("home/${it.id}") },
                     onEdit = { id -> nav.navigate(if (id == null) "edit" else "edit?id=${enc(id)}") },
+                    onPair = { nav.navigate("pair") },
                 )
             }
 
@@ -172,7 +189,10 @@ fun AppNav() {
             }
 
             composable("downloads") { DownloadsScreen(onBack = { nav.popBackStack() }) }
-            composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }) }
+            composable("settings") { SettingsScreen(onBack = { nav.popBackStack() }, onPair = { nav.navigate("pair") }) }
+            composable("pair") {
+                PairScreen(onBack = { nav.popBackStack() }) { p -> nav.popBackStack(); nav.navigate("home/${p.id}") }
+            }
         }
         CastingBar()
     }

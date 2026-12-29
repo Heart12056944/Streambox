@@ -504,7 +504,7 @@ object AlertAlarms {
     fun notify(ctx: Context, m: AlertMatch) {
         if (!Alerts.canNotify(ctx)) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(
             NotificationChannel("alerts", "Watch alerts", NotificationManager.IMPORTANCE_HIGH).apply {
                 description = "Shows and games starting soon"
             }

@@ -3,6 +3,7 @@ package com.streambox.app.ui
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -18,6 +19,7 @@ import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.LiveTv
+import androidx.compose.material.ripple.RippleAlpha
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -36,9 +38,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import com.streambox.app.Tv
+import com.streambox.app.TvFocusRing
+import com.streambox.app.remoteLongPress
+import com.streambox.app.remoteTextField
+import com.streambox.app.rememberFocusMemory
+import com.streambox.app.tvFocus
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import kotlin.coroutines.cancellation.CancellationException
@@ -57,6 +66,7 @@ object Pal {
     val EditBlue = Color(0xFF29B6F6)
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StreamboxTheme(content: @Composable () -> Unit) {
     MaterialTheme(
@@ -71,8 +81,15 @@ fun StreamboxTheme(content: @Composable () -> Unit) {
             surfaceVariant = Color(0xFF2A2A2A),
             onSurfaceVariant = Pal.Muted,
         ),
-        content = content,
-    )
+    ) {
+        // On a TV, make it obvious what the remote is on: an outline on rows and cards, a bright
+        // highlight on buttons.
+        if (Tv.on) CompositionLocalProvider(
+            LocalIndication provides TvFocusRing,
+            LocalRippleConfiguration provides RippleConfiguration(Color.White, RippleAlpha(0.4f, 0.45f, 0.3f, 0.5f)),
+            content = content,
+        ) else content()
+    }
 }
 
 // ---------- Loading state ----------
@@ -144,7 +161,7 @@ fun MessageView(
         }
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(20.dp))
-            Button(onClick = onAction, colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) {
+            Button(onClick = onAction, modifier = Modifier.tvFocus(rememberFocusMemory(), "action", first = true), colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) {
                 Text(actionLabel)
             }
         }
@@ -169,7 +186,7 @@ fun AppBar(
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (onBack != null) {
+        if (onBack != null && !Tv.on) { // the remote has its own Back button
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
             }
@@ -207,7 +224,7 @@ fun RowScope.SearchField(query: String, onChange: (String) -> Unit) {
         cursorBrush = SolidColor(Pal.Red),
         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
         keyboardActions = KeyboardActions(onSearch = { keyboard?.hide() }), // results are already showing
-        modifier = Modifier.weight(1f).focusRequester(focus),
+        modifier = Modifier.weight(1f).focusRequester(focus).remoteTextField(),
         decorationBox = { inner ->
             Box {
                 if (query.isEmpty()) Text("Search", color = Color(0xFF777777), fontSize = 22.sp)
@@ -262,18 +279,38 @@ fun FocusCard(
     val focused by source.collectIsFocusedAsState()
     Box(
         modifier
+            .remoteLongPress(onLongClick)
             .clip(shape)
             .background(if (focused) Pal.CardFocused else color)
-            .then(if (focused) Modifier.border(3.dp, Pal.Yellow, shape) else Modifier)
             .combinedClickable(
                 interactionSource = source,
-                indication = LocalIndication.current,
+                indication = if (Tv.on) null else LocalIndication.current,
                 onClick = onClick,
-                onLongClick = onLongClick,
+                onLongClick = if (Tv.on) null else onLongClick,
             ),
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalCardFocused provides focused) { content() }
+        if (focused) Box(Modifier.matchParentSize().border(3.dp, Pal.Yellow, shape)) // over pictures too
+    }
 }
+
+/** True inside a card the remote is on. */
+val LocalCardFocused = compositionLocalOf { false }
+
+/**
+ * One line that slides along when it's too long to fit. On a TV only the item in focus moves: dozens
+ * of moving lines at once are too much for a streaming stick.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun SlidingText(
+    text: String, color: Color, fontSize: TextUnit, modifier: Modifier = Modifier, fontWeight: FontWeight? = null,
+    moving: Boolean = !Tv.on || LocalCardFocused.current,
+) = Text(
+    text, color = color, fontSize = fontSize, fontWeight = fontWeight, maxLines = 1,
+    overflow = if (moving) TextOverflow.Clip else TextOverflow.Ellipsis,
+    modifier = if (moving) modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500) else modifier,
+)
 
 /** Remote image with a grey icon underneath until (or unless) it loads. */
 @Composable

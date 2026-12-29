@@ -4,7 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -30,7 +30,12 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.streambox.app.FocusMemory
+import com.streambox.app.Tv
 import com.streambox.app.data.Profile
+import com.streambox.app.rememberFocusMemory
+import com.streambox.app.remoteTextField
+import com.streambox.app.tvFocus
 import com.streambox.app.data.Repo
 import com.streambox.app.data.XtreamClient
 import com.streambox.app.data.normalizeServer
@@ -39,14 +44,23 @@ import kotlinx.coroutines.launch
 // ---------- Select IPTV Profile ----------
 
 @Composable
-fun ProfilesScreen(onOpen: (Profile) -> Unit, onEdit: (String?) -> Unit) {
+fun ProfilesScreen(onOpen: (Profile) -> Unit, onEdit: (String?) -> Unit, onPair: () -> Unit) {
+    val mem = rememberFocusMemory()
     val profiles by Repo.prefs.profiles.collectAsState()
     var toDelete by remember { mutableStateOf<Profile?>(null) }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             AppBar("Select IPTV Profile", onBack = null)
-            if (profiles.isEmpty()) {
+            if (profiles.isEmpty() && Tv.on) {
+                Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Welcome to Streambox", color = Color.White, fontSize = 28.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Text("The easiest way to sign in is with your phone.", color = Pal.Muted, fontSize = 17.sp)
+                    Spacer(Modifier.height(24.dp))
+                    TvProfileButtons(mem, true, onPair) { onEdit(null) }
+                }
+            } else if (profiles.isEmpty()) {
                 MessageView(
                     Icons.Filled.LiveTv,
                     "No profiles yet",
@@ -56,15 +70,9 @@ fun ProfilesScreen(onOpen: (Profile) -> Unit, onEdit: (String?) -> Unit) {
                 )
             } else {
                 LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 120.dp)) {
-                    items(profiles, key = { it.id }) { p ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { onOpen(p) }
-                                .padding(start = 20.dp, end = 8.dp, top = 14.dp, bottom = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(Modifier.weight(1f)) {
+                    itemsIndexed(profiles, key = { _, p -> p.id }) { i, p ->
+                        Row(Modifier.fillMaxWidth().padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f).tvFocus(mem, p.id, i == 0).clickable { onOpen(p) }.padding(start = 20.dp, top = 14.dp, bottom = 14.dp)) {
                                 Text(p.name, color = Color.White, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Spacer(Modifier.height(4.dp))
                                 Text(p.base, color = Pal.Muted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -84,11 +92,12 @@ fun ProfilesScreen(onOpen: (Profile) -> Unit, onEdit: (String?) -> Unit) {
                             }
                         }
                     }
+                    if (Tv.on) item { Box(Modifier.padding(20.dp)) { TvProfileButtons(mem, false, onPair) { onEdit(null) } } }
                 }
             }
         }
 
-        FloatingActionButton(
+        if (!Tv.on) FloatingActionButton(
             onClick = { onEdit(null) },
             containerColor = Color(0xFF242424),
             contentColor = Pal.Red,
@@ -109,6 +118,16 @@ fun ProfilesScreen(onOpen: (Profile) -> Unit, onEdit: (String?) -> Unit) {
             },
             dismissButton = { TextButton(onClick = { toDelete = null }) { Text("Cancel") } },
         )
+    }
+}
+
+@Composable
+private fun TvProfileButtons(mem: FocusMemory, first: Boolean, onPair: () -> Unit, onType: () -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        Button(onClick = onPair, modifier = Modifier.tvFocus(mem, "pair", first), colors = ButtonDefaults.buttonColors(containerColor = Pal.Red)) {
+            Text("Set up from your phone", fontSize = 17.sp)
+        }
+        OutlinedButton(onClick = onType) { Text("Type it in with the remote", color = Color.White, fontSize = 17.sp) }
     }
 }
 
@@ -238,7 +257,7 @@ private fun LineField(
         visualTransformation = visual,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, autoCorrectEnabled = false),
         trailingIcon = trailing,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().remoteTextField(),
         textStyle = androidx.compose.ui.text.TextStyle(fontSize = 19.sp),
         colors = TextFieldDefaults.colors(
             focusedContainerColor = Color.Transparent,

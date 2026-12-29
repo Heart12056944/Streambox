@@ -6,12 +6,15 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.json.DecodeSequenceMode
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeToSequence
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -20,7 +23,8 @@ import java.io.IOException
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.util.Base64
+import android.os.Build
+import android.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.cancellation.CancellationException
 
@@ -126,7 +130,10 @@ private fun JsonElement?.objects(): List<JsonObject> = (this as? JsonArray)?.map
 private fun decodeB64(s: String?): String {
     if (s.isNullOrBlank()) return ""
     return try {
-        String(Base64.getDecoder().decode(s.trim()), Charsets.UTF_8)
+        val t = s.trim()
+        // The older decoder skips odd characters instead of refusing them, so check for plain text first.
+        if (!t.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' }) return s
+        String(if (Build.VERSION.SDK_INT >= 26) java.util.Base64.getDecoder().decode(t) else Base64.decode(t, Base64.DEFAULT), Charsets.UTF_8)
     } catch (e: IllegalArgumentException) {
         s // some panels send plain text
     }
@@ -154,15 +161,45 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
     @Volatile var serverTimezone: String? = null
         private set
 
-    private suspend fun call(vararg params: Pair<String, String>): JsonElement = withContext(Dispatchers.IO) {
+    private fun request(vararg params: Pair<String, String>): Request {
         val url = "$base/player_api.php".toHttpUrlOrNull()?.newBuilder()?.apply {
             addQueryParameter("username", profile.username)
             addQueryParameter("password", profile.password)
             params.forEach { (k, v) -> addQueryParameter(k, v) }
         }?.build() ?: throw IOException("The server URL isn't valid")
+        return Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
+    }
 
-        val req = Request.Builder().url(url).header("User-Agent", USER_AGENT).build()
-        http.newCall(req).execute().use { resp ->
+    /**
+     * Big lists (tens of thousands of movies) are read one entry at a time. Holding the whole reply
+     * in memory first can crash a Fire TV Stick.
+     */
+    @OptIn(ExperimentalSerializationApi::class)
+    private suspend fun <T : Any> list(action: String, map: (JsonObject) -> T?): List<T> = withContext(Dispatchers.IO) {
+        http.newCall(request("action" to action)).execute().use { resp ->
+            if (!resp.isSuccessful) throw IOException("The server returned HTTP ${resp.code}")
+            val input = resp.body?.byteStream()?.buffered(64 * 1024) ?: throw IOException("The server sent an empty reply")
+            input.mark(256)
+            var c = input.read()
+            while (c == ' '.code || c == '\n'.code || c == '\r'.code || c == '\t'.code) c = input.read()
+            if (c < 0) throw IOException("The server sent an empty reply")
+            input.reset()
+            try {
+                if (c != '['.code) { // an empty or error reply, not a list
+                    json.parseToJsonElement(String(input.readBytes(), Charsets.UTF_8))
+                    emptyList()
+                } else {
+                    json.decodeToSequence<JsonElement>(input, DecodeSequenceMode.ARRAY_WRAPPED)
+                        .mapNotNull { (it as? JsonObject)?.let(map) }.toList()
+                }
+            } catch (e: IllegalArgumentException) {
+                throw IOException("The server didn't send valid data — is this an Xtream Codes URL?")
+            }
+        }
+    }
+
+    private suspend fun call(vararg params: Pair<String, String>): JsonElement = withContext(Dispatchers.IO) {
+        http.newCall(request(*params)).execute().use { resp ->
             if (!resp.isSuccessful) throw IOException("The server returned HTTP ${resp.code}")
             val text = resp.body?.string().orEmpty()
             if (text.isBlank()) throw IOException("The server sent an empty reply")
@@ -203,9 +240,9 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
     private val seriesCats = Cached { parseCats(call("action" to "get_series_categories")) }
 
     private val live = Cached {
-        call("action" to "get_live_streams").objects().mapNotNull { o ->
+        list("get_live_streams") { o ->
             LiveStream(
-                id = o.s("stream_id") ?: return@mapNotNull null,
+                id = o.s("stream_id") ?: return@list null,
                 num = o.i("num") ?: 0,
                 name = o.s("name") ?: "Channel",
                 icon = o.s("stream_icon"),
@@ -219,9 +256,9 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
     }
 
     private val vod = Cached {
-        call("action" to "get_vod_streams").objects().mapNotNull { o ->
+        list("get_vod_streams") { o ->
             VodStream(
-                id = o.s("stream_id") ?: return@mapNotNull null,
+                id = o.s("stream_id") ?: return@list null,
                 name = o.s("name") ?: "Movie",
                 icon = o.s("stream_icon"),
                 categoryId = o.s("category_id"),
@@ -233,9 +270,9 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
     }
 
     private val seriesList = Cached {
-        call("action" to "get_series").objects().mapNotNull { o ->
+        list("get_series") { o ->
             SeriesItem(
-                id = o.s("series_id") ?: return@mapNotNull null,
+                id = o.s("series_id") ?: return@list null,
                 name = o.s("name") ?: "Series",
                 cover = o.s("cover"),
                 categoryId = o.s("category_id"),

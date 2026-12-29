@@ -30,6 +30,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.streambox.app.data.AccountInfo
+import com.streambox.app.Tv
+import com.streambox.app.rememberFocusMemory
+import com.streambox.app.tvFocus
 import com.streambox.app.data.Repo
 import com.streambox.app.data.fmtDate
 
@@ -117,10 +120,17 @@ fun HomeScreen(
         )
 
         val watching = rememberContinueWatching(pid)
+        val mem = rememberFocusMemory()
         BoxWithConstraints(Modifier.weight(1f)) {
         // The three tiles share whatever height is left; on short screens the page scrolls instead.
         val others = 16.dp * 2 + (48 + 16).dp + (72 + 16).dp + if (watching.isEmpty()) 0.dp else (114 + 16).dp
-        val tile = ((maxHeight - others - 32.dp) / 3).coerceAtLeast(110.dp)
+        val wide = Tv.on // side by side on a TV
+        val tile = (if (wide) maxHeight - others else (maxHeight - others - 32.dp) / 3).coerceIn(110.dp, if (wide) 260.dp else 1000.dp)
+        val tiles: @Composable (Modifier) -> Unit = { m ->
+            HomeTile("LIVE TV", m.height(tile).tvFocus(mem, "live", first = true), { onSection("live") }) { LiveBackdrop() }
+            HomeTile("MOVIES", m.height(tile).tvFocus(mem, "movie"), { onSection("movie") }) { PosterCollage(posters, 0.5f) }
+            HomeTile("SERIES", m.height(tile).tvFocus(mem, "series"), { onSection("series") }) { PosterCollage(covers, 0.72f) }
+        }
         Column(
             Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -128,9 +138,7 @@ fun HomeScreen(
             UpdateNotice()
             SearchPill(onSearch)
             if (watching.isNotEmpty()) ContinueWatchingRow(watching)
-            HomeTile("LIVE TV", Modifier.height(tile), { onSection("live") }) { LiveBackdrop() }
-            HomeTile("MOVIES", Modifier.height(tile), { onSection("movie") }) { PosterCollage(posters, 0.5f) }
-            HomeTile("SERIES", Modifier.height(tile), { onSection("series") }) { PosterCollage(covers, 0.72f) }
+            if (wide) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) { tiles(Modifier.weight(1f)) } else tiles(Modifier.fillMaxWidth())
 
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 BigButton("Downloads", Icons.Filled.Download, Pal.Red, Modifier.weight(1f), onDownloads)
@@ -164,7 +172,7 @@ private fun AccountDetails(a: AccountInfo?) {
 
 @Composable
 private fun HomeTile(label: String, modifier: Modifier, onClick: () -> Unit, backdrop: @Composable BoxScope.() -> Unit) {
-    FocusCard(onClick, modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = Color(0xFF111111)) {
+    FocusCard(onClick, modifier, shape = RoundedCornerShape(20.dp), color = Color(0xFF111111)) {
         backdrop()
         Text(
             label,

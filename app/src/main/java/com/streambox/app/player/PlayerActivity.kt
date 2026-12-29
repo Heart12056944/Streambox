@@ -1,5 +1,6 @@
 package com.streambox.app.player
 
+import android.annotation.SuppressLint
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -12,6 +13,7 @@ import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.annotation.OptIn
+import androidx.annotation.RequiresApi
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.app.PictureInPictureModeChangedInfo
@@ -27,9 +29,11 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.streambox.app.Tv
 import com.streambox.app.data.Repo
 import com.streambox.app.data.USER_AGENT
 import com.streambox.app.ui.StreamboxTheme
+import com.streambox.app.ui.TvAlerts
 
 @OptIn(UnstableApi::class)
 class PlayerActivity : ComponentActivity() {
@@ -37,6 +41,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var player: ExoPlayer
     private lateinit var controller: PlayerController
     private val inPip = mutableStateOf(false)
+    private val remote by lazy { RemoteKeys(controller) { finish() } }
 
     private val pipListener = Consumer<PictureInPictureModeChangedInfo> { info ->
         inPip.value = info.isInPictureInPictureMode
@@ -82,8 +87,9 @@ class PlayerActivity : ComponentActivity() {
                     c = controller,
                     inPip = inPip.value,
                     onBack = { finish() },
-                    onPip = { enterPip() },
+                    onPip = if (pipSupported()) ({ enterPip() }) else null,
                 )
+                TvAlerts()
             }
         }
     }
@@ -110,6 +116,7 @@ class PlayerActivity : ComponentActivity() {
 
     /** Phones: landscape only. Unfolded foldables and tablets: any way you hold them. */
     private fun applyOrientation() {
+        if (Tv.on) return
         val big = resources.configuration.smallestScreenWidthDp >= 600
         val wanted = if (big) ActivityInfo.SCREEN_ORIENTATION_FULL_USER else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         if (requestedOrientation != wanted) requestedOrientation = wanted
@@ -149,8 +156,9 @@ class PlayerActivity : ComponentActivity() {
         PlayQueue.index = 0
     }
 
-    private fun pipSupported() = packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+    private fun pipSupported() = !Tv.on && Build.VERSION.SDK_INT >= 26 && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
+    @RequiresApi(26)
     private fun pipParams(autoEnter: Boolean): PictureInPictureParams =
         PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
@@ -163,11 +171,11 @@ class PlayerActivity : ComponentActivity() {
             .build()
 
     private fun updatePipParams(playing: Boolean) {
-        if (pipSupported()) runCatching { setPictureInPictureParams(pipParams(playing)) }
+        if (Build.VERSION.SDK_INT >= 26 && pipSupported()) runCatching { setPictureInPictureParams(pipParams(playing)) }
     }
 
     fun enterPip() {
-        if (pipSupported()) runCatching { enterPictureInPictureMode(pipParams(player.isPlaying)) }
+        if (Build.VERSION.SDK_INT >= 26 && pipSupported()) runCatching { enterPictureInPictureMode(pipParams(player.isPlaying)) }
     }
 
     /** Pressing Home while something plays drops it into a small window (Android 8–11; 12+ does it automatically). */
@@ -201,6 +209,12 @@ class PlayerActivity : ComponentActivity() {
             controller.release()
         }
         super.onDestroy()
+    }
+
+    @SuppressLint("RestrictedApi")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (Tv.on && ::controller.isInitialized && remote.handle(event)) return true
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {

@@ -4,7 +4,11 @@ package com.streambox.app.ui
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.style.TextAlign
 import kotlin.math.roundToInt
@@ -37,7 +41,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.streambox.app.FocusMemory
+import com.streambox.app.Tv
 import com.streambox.app.data.EpgEntry
+import com.streambox.app.remoteLongPress
+import com.streambox.app.tvFocus
 import com.streambox.app.data.LiveStream
 import com.streambox.app.data.XtreamClient
 import com.streambox.app.data.fmtDate
@@ -65,6 +73,7 @@ fun EpgGuide(
     client: XtreamClient,
     favs: Set<String>,
     listState: LazyListState,
+    focus: FocusMemory,
     onPlay: (Int) -> Unit,
     onToggleFav: (LiveStream) -> Unit,
     onAlert: ((String) -> Unit)? = null,
@@ -148,6 +157,7 @@ fun EpgGuide(
                         ).show()
                     },
                     fav = ch.id in favs,
+                    cell = Modifier.tvFocus(focus, ch.id, i == 0),
                     h = h,
                     winStart = winStart,
                     winEnd = winEnd,
@@ -210,6 +220,7 @@ private fun GuideRow(
     eventKeys: Set<String>,
     onToggleEvent: (EpgEntry) -> Unit,
     fav: Boolean,
+    cell: Modifier,
     h: ScrollState,
     winStart: Long,
     winEnd: Long,
@@ -235,7 +246,7 @@ private fun GuideRow(
         FocusCard(
             onClick = onPlay,
             onLongClick = onLong,
-            modifier = Modifier.width(CHANNEL_WIDTH).fillMaxHeight().padding(2.dp),
+            modifier = cell.width(CHANNEL_WIDTH).fillMaxHeight().padding(2.dp),
             shape = RoundedCornerShape(6.dp),
         ) {
             Column(
@@ -257,6 +268,22 @@ private fun GuideRow(
             }
         }
 
+        // With a remote, a programme that's partly showing stays put; otherwise moving down to one that
+        // began hours ago would drag the whole guide back in time.
+        val keepPx = with(density) { 96.dp.toPx() }
+        val steady = remember(keepPx) {
+            object : BringIntoViewSpec {
+                override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float {
+                    val visible = minOf(offset + size, containerSize) - maxOf(offset, 0f)
+                    return when {
+                        visible >= minOf(size, keepPx) -> 0f
+                        offset > 0 -> offset - containerSize * 0.25f
+                        else -> offset + size - minOf(size, containerSize * 0.5f)
+                    }
+                }
+            }
+        }
+        CompositionLocalProvider(LocalBringIntoViewSpec provides if (Tv.on) steady else LocalBringIntoViewSpec.current) {
         Box(Modifier.weight(1f).fillMaxHeight().horizontalScroll(h)) {
             Box(Modifier.width(totalWidth).fillMaxHeight()) {
                 val shown = epg?.filter { it.end > winStart && it.start < winEnd }
@@ -284,15 +311,18 @@ private fun GuideRow(
                         val startPx = with(density) { xOf(s, winStart).toPx() }
                         val widthPx = with(density) { (xOf(en, winStart) - xOf(s, winStart)).toPx() }
                         val minLabelPx = with(density) { 96.dp.toPx() }
+                        val touch = remember(e.start) { MutableInteractionSource() }
+                        val focused by touch.collectIsFocusedAsState()
                         Box(
                             Modifier
+                                .remoteLongPress(if (e.start > now) ({ onToggleEvent(e) }) else onLong)
                                 .offset(x = xOf(s, winStart))
                                 .width(xOf(en, winStart) - xOf(s, winStart))
                                 .fillMaxHeight()
                                 .padding(2.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(if (onNow) NowFill else Pal.Card)
-                                .clickable { if (onNow) onPlay() else onDetail(e) }
+                                .clickable(touch, LocalIndication.current) { if (onNow) onPlay() else onDetail(e) }
                                 .padding(horizontal = 8.dp, vertical = 6.dp),
                         ) {
                             // Keep the title in view when the programme began off-screen to the left.
@@ -303,7 +333,8 @@ private fun GuideRow(
                                     if (on) "Remove alert for ${e.title}" else "Alert me for ${e.title}",
                                     tint = if (on) Pal.Pink else Color(0xFF8A8A8A),
                                     modifier = Modifier.align(Alignment.TopEnd).offset(x = 6.dp, y = (-4).dp)
-                                        .clip(RoundedCornerShape(50)).clickable { onToggleEvent(e) }
+                                        .clip(RoundedCornerShape(50))
+                                        .then(if (Tv.on) Modifier else Modifier.clickable { onToggleEvent(e) })
                                         .padding(4.dp).size(16.dp),
                                 )
                             }
@@ -316,27 +347,21 @@ private fun GuideRow(
                                     }
                                     .widthIn(max = 300.dp)
                             ) {
-                                Text(
+                                SlidingText(
                                     e.title,
                                     color = if (onNow) Pal.Blue else Color.White,
                                     fontSize = 14.sp,
                                     fontWeight = if (onNow) FontWeight.SemiBold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    // Long titles slide along on their own instead of ending in "…"
-                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500),
+                                    moving = !Tv.on || focused,
                                 )
-                                Text(
-                                    "${fmtTime(e.start)} – ${fmtTime(e.end)}",
-                                    color = Pal.Muted, fontSize = 12.sp,
-                                    maxLines = 1,
-                                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500),
-                                )
+                                SlidingText("${fmtTime(e.start)} – ${fmtTime(e.end)}", Pal.Muted, 12.sp, moving = !Tv.on || focused)
                             }
                         }
                     }
                 }
                 NowLine(now, winStart)
             }
+        }
         }
     }
 }

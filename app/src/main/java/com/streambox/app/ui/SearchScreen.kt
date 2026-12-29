@@ -29,6 +29,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.streambox.app.data.AlertAlarms
+import com.streambox.app.rememberFocusMemory
+import com.streambox.app.tvFocus
 import com.streambox.app.data.Alerts
 import com.streambox.app.data.EpgEntry
 import com.streambox.app.data.GuideCache
@@ -76,6 +78,7 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
     var open by rememberSaveable { mutableStateOf("") } // the section showing all its results
     val listState = rememberLazyListState()
     var detail by remember { mutableStateOf<ShowHit?>(null) }
+    val mem = rememberFocusMemory()
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(listState.isScrollInProgress) { if (listState.isScrollInProgress) keyboard?.hide() }
 
@@ -129,19 +132,19 @@ fun SearchScreen(pid: String, onBack: () -> Unit, onMovie: (String) -> Unit, onS
             else -> LazyColumn(state = listState, contentPadding = PaddingValues(bottom = 32.dp)) {
                 section("On TV", r.shows, open, { open = it }, { "${it.title}|${it.start}" }) { h ->
                     val on = h.start <= nowSec()
-                    ResultRow(h.channels[0].icon, Icons.Filled.Tv, false, h.title,
+                    ResultRow(Modifier.tvFocus(mem, "t${h.title}|${h.start}"), h.channels[0].icon, Icons.Filled.Tv, false, h.title,
                         (if (on) "On now" else whenLabel(h.start)) + " · " + h.channels[0].name +
                             if (h.channels.size > 1) " +${h.channels.size - 1} more" else "",
                         subtitleColor = if (on) Pal.Blue else Pal.Muted) { if (on) watch(h.channels, 0) else detail = h }
                 }
                 section("Channels", r.channels, open, { open = it }, { it.id }) { ch ->
-                    ResultRow(ch.icon, Icons.Filled.Tv, false, ch.name, null) { watch(listOf(ch), 0) }
+                    ResultRow(Modifier.tvFocus(mem, "c${ch.id}"), ch.icon, Icons.Filled.Tv, false, ch.name, null) { watch(listOf(ch), 0) }
                 }
                 section("Movies", r.movies, open, { open = it }, { it.id }) { m ->
-                    ResultRow(m.icon, Icons.Filled.Movie, true, m.name, m.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onMovie(m.id) }
+                    ResultRow(Modifier.tvFocus(mem, "m${m.id}"), m.icon, Icons.Filled.Movie, true, m.name, m.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onMovie(m.id) }
                 }
                 section("Series", r.series, open, { open = it }, { it.id }) { s ->
-                    ResultRow(s.cover, Icons.Filled.Movie, true, s.name, s.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onSeries(s.id) }
+                    ResultRow(Modifier.tvFocus(mem, "s${s.id}"), s.cover, Icons.Filled.Movie, true, s.name, s.rating?.toDoubleOrNull()?.takeIf { it > 0 }?.let { "★ $it" }) { onSeries(s.id) }
                 }
                 if (!hasGuide) item {
                     Text("The programme guide is still downloading, so TV listings aren't included yet.", color = Pal.Muted, fontSize = 13.sp,
@@ -195,11 +198,11 @@ private fun <T> LazyListScope.section(
 
 @Composable
 private fun ResultRow(
-    image: String?, fallback: ImageVector, poster: Boolean, title: String, subtitle: String?,
+    modifier: Modifier, image: String?, fallback: ImageVector, poster: Boolean, title: String, subtitle: String?,
     subtitleColor: Color = Pal.Muted, onClick: () -> Unit,
 ) {
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 7.dp),
+        modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         NetImage(

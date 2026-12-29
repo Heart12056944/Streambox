@@ -100,6 +100,7 @@ object GuideCache {
             if (!f.exists() || channels.isEmpty()) return@withContext emptyMap()
             val now = nowSec()
             val map = HashMap<String, MutableList<EpgEntry>>()
+            val titles = HashMap<String, String>() // the same show repeats a lot: keep one copy
             runCatching {
                 BufferedReader(InputStreamReader(GZIPInputStream(f.inputStream()), Charsets.UTF_8), 64 * 1024).use { r ->
                     while (true) {
@@ -112,8 +113,8 @@ object GuideCache {
                         if (parts.size < 4) continue
                         val start = parts[1].toLongOrNull() ?: continue
                         val end = parts[2].toLongOrNull() ?: continue
-                        if (end <= now - 3600) continue
-                        map.getOrPut(ch) { mutableListOf() } += EpgEntry(parts[3], "", start, end)
+                        if (end <= now - 3600 || start > now + 26 * 3600) continue
+                        map.getOrPut(ch) { mutableListOf() } += EpgEntry(titles.getOrPut(parts[3]) { parts[3] }, "", start, end)
                     }
                 }
             }

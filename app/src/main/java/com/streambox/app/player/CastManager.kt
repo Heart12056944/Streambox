@@ -86,7 +86,7 @@ object CastManager {
     private var loadNo = 0
 
     fun init(context: Context) {
-        if (started) return
+        if (started || com.streambox.app.Tv.on) return // already on the TV
         started = true
         val app = context.applicationContext
         runCatching {

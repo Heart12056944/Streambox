@@ -29,7 +29,7 @@ private val BACKUP_PREFIXES = listOf("fav_", "presets_", "recents_")
 fun isBackupKey(k: String) = k in BACKUP_KEYS || BACKUP_PREFIXES.any { k.startsWith(it) }
 
 object Backup {
-    private const val APP = "streambox"
+    const val APP = "streambox"
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = true }
 
     fun fileName() = "streambox-backup-${fmtDate(nowSec(), "yyyy-MM-dd")}.json"
