@@ -73,6 +73,7 @@ g = [x.geometry() for x in w.multi.screens]; assert g[0].top() == g[1].top() and
 w.multi.hear(2); assert [x.sound.isMuted() for x in w.multi.screens] == [True, True, False, True]
 w.toggle_full(); QTest.qWait(3600); assert not w.multi.bar.isVisible(); w.escape(); QTest.qWait(300); assert w.multi.bar.isVisible(); w.escape(); assert w.pages.currentWidget() not in (w.multi, w.player)
 # adding from the guide: places, the oldest one, and shows that start later
+pk = lambda c: b"\x47" + bytes([c]) * 187; assert core.whole_packets(pk(1) + pk(2) + b"\x47ab") == (pk(1) + pk(2), b"\x47ab") and core.whole_packets(pk(1) + b"\x47" + b"z" * 50 + pk(2) + pk(3)) == (pk(2) + pk(3), b"") or core.whole_packets(pk(1) + b"\x47" + b"z" * 50 + pk(2) + pk(3))[0].endswith(pk(2) + pk(3))
 P = core.put_place; x = P(P([], 0, "1", at=1), 1, "2", at=2); assert core.free_place(x) == 2; x = P(P(x, 2, "3", at=3), 3, "4", at=4); assert core.free_place(x) == 0
 assert [y["ch"] for y in P(x, 3, "1", at=5)] == ["4", "2", "3", "1"]
 y = P(x, 1, "9", (100, 200, "Game"), at=5); assert y[1]["ch"] == "2" and core.due_places(y, 99) is y and core.due_places(y, 100)[1]["ch"] == "9" and core.due_places(y, 300)[1] == {"ch": "2", "next": None, "more": [], "since": 5}
@@ -122,6 +123,16 @@ M.hear(0); S.swap.click(); assert [z["ch"] for z in M.places] == ["2", "3", "4"]
 now = time.time(); M.put(0, "5", (now + 4, now + 900, "Soon")); until("asks in the small window", lambda: M.ask.isVisible() and M.ask.window() is S); until("queue still switches", lambda: M.places[0]["ch"] == "5"); assert place(ch["6"]) == ["5", "3", "4", "6"]; until("four", lambda: all(z.playing for z in M.screens))
 w.go("multi"); assert not S.isVisible() and w.pages.currentWidget() is M and M.area.window() is w; QTest.qWait(500); assert all(z.playing for z in M.screens); shot("34_back"); until("pictures back at full size", lambda: all(lit(z) > 4 for z in M.screens)); w.escape(); M.screens[0].double.emit(); assert w.pages.currentWidget() is M and not S.isVisible()
 w.escape(); w.close_player(); until("all hung up", lambda: get("/conns")[0] == 0); assert not S.isVisible() and not M.places; w.store.set("small", False)
+# ----- pausing and rewinding live channels -----
+w.go("live"); get("/connsreset"); w.play_channel(ch["2"]); until("plays", lambda: s.playing); QTest.qWait(14000); w.player.refresh(); assert s.behind() == 0 and w.player.time.text() == "Live", (s.at, s.saved.clock, s.lag)
+w.player.toggle(); p0 = s.at; c0 = s.saved.clock; QTest.qWait(6000); s.follow(); assert abs(s.at - p0) < 300 and s.saved.clock > c0 + 3500 and get("/conns") == [1, 1]
+w.player.toggle(); until("plays on", lambda: s.playing); QTest.qWait(1500); assert p0 < (s.follow() or s.at) < p0 + 3000 and s.behind() > 4000, (p0, s.at, s.behind()); shot("40_behind")
+w.player.skip(-5000); w.player.skip(-5000); until("ten back", lambda: s.want is None and s.playing and s.behind() > 12_000); w.player.refresh(); assert w.player.time.text().startswith("-") and w.player.to_live.isEnabled(); shot("41_back"); until("picture", lambda: lit(s) > 4)
+b = s.behind(); w.player.skip(10_000); until("ten on", lambda: s.want is None and s.playing and s.behind() < b - 6000); w.player.to_live.click(); until("live", lambda: s.playing and s.behind() == 0); assert get("/conns") == [1, 1]
+QTest.qWait(28000); assert s.playing and not s.error and get("/conns") == [1, 1], s.error     # past the jump in the pretend channel's clock
+w.close_player(); until("closed", lambda: get("/conns")[0] == 0); until("cleaned up", lambda: not list((core.data_dir() / "live").iterdir()))
+w.show_player(w.multi); M.play([ch["1"], ch["2"]]); until("two", lambda: all(z.playing for z in M.screens)); QTest.qWait(8000); z = M.screens[0]; z.double.emit(); assert M.shift[1].isVisible(); M.shift[1].click(); QTest.qWait(3000); assert not z.playing and M.screens[1].playing and M.shift[1].text() == "Play"
+M.shift[0].click(); QTest.qWait(700); M.shift[1].click(); until("behind and playing", lambda: z.playing and z.behind() > 6000); M.second(); shot("42_multi_back"); assert get("/conns")[0] == 2; w.escape(); assert not M.big and not M.shift[1].isVisible(); w.close_player()
 w.go("settings"); shot("21_settings"); l = app.LoginDialog(w); l.server.setText("http://127.0.0.1:1"); l.user.setText("u"); l.word.setText("p"); l.check(); until("bad login explained", lambda: "reach" in l.msg.text())
 assert core.newest_build() > 20
 w.sure = True; w.close(); print("ALL PASSED"); sys.stdout.flush(); os._exit(0)

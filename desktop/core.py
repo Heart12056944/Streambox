@@ -468,6 +468,8 @@ class Relay:
         self.items = {}
         self.taps = {}      # url -> list of functions given each piece of a live channel
         self.live = set()   # live urls being read for a player now
+        self.lock = threading.Lock()
+        shutil.rmtree(data_dir() / "live", ignore_errors=True)      # left over from a crash
         relay = self
 
         class H(BaseHTTPRequestHandler):
@@ -477,12 +479,13 @@ class Relay:
                 pass
 
             def do_GET(self):
-                it = relay.items.get(self.path.strip("/").split(".")[0])
+                path, _, at = self.path.partition("?at=")
+                it = relay.items.get(path.strip("/").split(".")[0])
                 if not it:
                     return self.send_error(404)
                 self.close_connection = True
                 try:
-                    relay.stream(self, it[0]) if it[1] else relay.file(self, it[0])
+                    relay.stream(self, it[0], it[2], int(at or 0)) if it[1] else relay.file(self, it[0])
                 except (ConnectionError, TimeoutError):
                     pass
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
@@ -499,6 +502,8 @@ class Relay:
             state = self.items.pop(key)[2]
             state["stop"] = True
             hang_up(state.get("open"))
+            if state.get("saved"):
+                state["saved"].close()
 
     def error(self, key):
         return self.items[key][2]["error"] if key in self.items else ""
@@ -518,20 +523,133 @@ class Relay:
             h.end_headers()
             shutil.copyfileobj(r, h.wfile, 256 * 1024)
 
-    def stream(self, h, url):
-        state = next(i[2] for i in self.items.values() if i[0] == url and i[1])
+    def saved(self, key):
+        """What's kept of a live channel, for pausing and rewinding it."""
+        return self.items[key][2].get("saved") if key in self.items else None
+
+    def stream(self, h, url, state, at):
+        """Sends a live channel to the player from byte at of what's been saved, on into whatever comes next."""
+        with self.lock:
+            saved = state.get("saved")
+            if not saved and not state["stop"]:
+                saved = state["saved"] = Saved()
+                threading.Thread(target=self.keep, args=(url, state, saved), daemon=True).start()
+        if not saved:
+            return h.send_error(404)
         h.send_response(200)
         h.send_header("Content-Type", "video/mp2t")
         h.send_header("Connection", "close")
         h.end_headers()
+        while (d := saved.read(at)) is not None:
+            h.wfile.write(d)
+            at += len(d)
+
+    def keep(self, url, state, saved):
+        """The one connection for a channel being watched, however far back the player is."""
         self.live.add(url)
         try:
             for piece in live_pieces(url, lambda: state["stop"], lambda e: state.update(error=e), lambda r: state.update(open=r)):
                 for t in list(self.taps.get(url, [])):
                     t(piece)
-                h.wfile.write(piece)
+                saved.add(piece)
         finally:
             self.live.discard(url)
+            saved.close()
+
+
+class Saved:
+    """The last part of a live channel, on disk, with where its pictures begin on the channel's own clock (ms)."""
+    PIECE = 188 * 20_000    # about 4 MB
+
+    def __init__(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="live-", dir=saved_dir()))
+        self.room = max(40_000_000, min(2_000_000_000, (shutil.disk_usage(self.dir).free - 500_000_000) // 4))
+        self.more = threading.Condition()
+        self.old, self.new, self.start, self.end = [], bytearray(), 0, 0     # old: (first byte, size, file)
+        self.marks, self.clock, self.pcr, self.pid, self.noted, self.closed, self.count = [], 0, None, None, -1, False, 0
+
+    def add(self, d):
+        with self.more:
+            flags = d[3::188]
+            for k, f in enumerate(flags):
+                if f & 0x20:
+                    self.look(d, k * 188)
+            self.new += d
+            self.end += len(d)
+            self.more.notify_all()
+            if len(self.new) < self.PIECE:
+                return
+            full, first, self.new = bytes(self.new), self.start, bytearray()
+            f = self.dir / f"{self.count}.ts"
+            self.count += 1
+            try:
+                f.write_bytes(full)
+                self.old.append((first, len(full), f))
+            except OSError:     # no room: only what comes next can be shown
+                f.unlink(missing_ok=True)
+            self.start = self.end
+            while self.old and sum(o[1] for o in self.old) > self.room:
+                self.old.pop(0)[2].unlink(missing_ok=True)
+            first = self.old[0][0] if self.old else self.start
+            self.marks = [m for m in self.marks if m[1] >= first] or self.marks[-1:]
+
+    def look(self, d, i):
+        if d[i] != 0x47 or not d[i + 4]:
+            return
+        flags, pid = d[i + 5], (d[i + 1] & 31) << 8 | d[i + 2]
+        if flags & 0x10 and self.pid in (None, pid):
+            self.pid = pid
+            v = (d[i + 6] << 25 | d[i + 7] << 17 | d[i + 8] << 9 | d[i + 9] << 1 | d[i + 10] >> 7) // 90
+            step = v - self.pcr if self.pcr is not None else 0
+            self.clock += step if 0 <= step <= 10_000 else 40      # the channel's clock can start over
+            self.pcr = v
+        key = bool(flags & 0x40) and pid == self.pid
+        if key or self.clock - self.noted >= 500 or self.noted < 0:
+            self.marks.append((self.clock, self.end + i, key))
+            self.noted = self.clock
+
+    @property
+    def begin(self):
+        return self.marks[0][0] if self.marks else 0
+
+    def mark(self, t):
+        """The last picture at or before t that can be shown by itself."""
+        with self.more:
+            back = [m for m in self.marks if m[0] <= t]
+            if not back:
+                return self.marks[0] if self.marks else (0, 0, True)
+            return next((m for m in reversed(back) if m[2] and back[-1][0] - m[0] < 12_000), back[-1])
+
+    def read(self, at, most=256 * 1024):
+        """The bytes from there, waiting at the live end. None once it's closed."""
+        with self.more:
+            while at >= self.end and not self.closed:
+                self.more.wait(1)
+            if self.closed:
+                return None
+            if at >= self.start:
+                return bytes(self.new[at - self.start:at - self.start + most])
+            o = next((o for o in self.old if o[0] <= at < o[0] + o[1]), None)
+        if not o:
+            return self.read(self.old[0][0] if self.old else self.start, most)      # no longer kept: the oldest that is
+        try:
+            with open(o[2], "rb") as f:
+                f.seek(at - o[0])
+                return f.read(most)
+        except OSError:
+            return None
+
+    def close(self):
+        with self.more:
+            self.closed = True
+            self.more.notify_all()
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+
+def saved_dir():
+    d = data_dir() / "live"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def hang_up(r):
@@ -540,6 +658,23 @@ def hang_up(r):
         r.fp.raw._sock.shutdown(socket.SHUT_RDWR)
     except (AttributeError, OSError):
         pass    # already closed
+
+
+def whole_packets(d):
+    """The whole 188-byte packets in d, and what's left over. Finds its place again if the channel was cut mid-packet."""
+    n = len(d) // 188
+    if d[:n * 188:188].count(0x47) == n:
+        return d[:n * 188], d[n * 188:]
+    out, i = [], 0
+    while i + 188 <= len(d):
+        if d[i] == 0x47 and (i + 188 == len(d) or d[i + 188] == 0x47):
+            out.append(d[i:i + 188])
+            i += 188
+        else:
+            i = d.find(b"\x47", i + 1)
+            if i < 0:
+                return b"".join(out), b""
+    return b"".join(out), d[i:]
 
 
 def live_pieces(url, stopped, trouble=lambda e: None, opened=lambda r: None):
@@ -561,10 +696,9 @@ def live_pieces(url, stopped, trouble=lambda e: None, opened=lambda r: None):
                         first, fails = False, 0
                         trouble("")
                         d = left + d
-                        cut = len(d) - len(d) % 188
-                        left = d[cut:]
-                        if cut:
-                            yield d[:cut]
+                        out, left = whole_packets(d)
+                        if out:
+                            yield out
                 if hls:
                     continue
                 raise OSError("the stream stopped")

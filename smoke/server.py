@@ -38,7 +38,9 @@ class H(BaseHTTPRequestHandler):
             if p=='/connsreset': S['livemax']=S['live']; return self.out(b'{}')
             if p=='/reset': S.update(max=0,log=[]); return self.out(b'{}')
             m=re.match(r'/live/u/p/(\d+)\.m3u8',p)
-            if m: return self.out(open(f'{M}/live.m3u8','rb').read(),'application/x-mpegURL')
+            if m: # a real live list: the newest pieces, going round the clip for ever
+                k=int((time.time()-now)/4)+3; n=len([f for f in os.listdir(M) if f.startswith('seg')])
+                return self.out(('#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:4\n#EXT-X-MEDIA-SEQUENCE:%d\n'%k+''.join(('#EXT-X-DISCONTINUITY\n' if (k+j)%n==0 else '')+'#EXTINF:4.0,\nseg%03d.ts\n'%((k+j)%n) for j in range(6))).encode(),'application/x-mpegURL')
             m=re.match(r'/live/u/p/\d+\.ts$' if S['allts'] else r'/live/u/p/5\.ts$',p)
             if m: # one endless stream, cut off the first time
                 d=b''.join(open(f'{M}/seg{i:03d}.ts','rb').read() for i in range(12)); cut='rec' not in S['dropped'] and not S.get('steady'); cut and S['dropped'].append('rec')

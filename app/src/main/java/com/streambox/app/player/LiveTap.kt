@@ -29,6 +29,7 @@ import java.io.RandomAccessFile
 import kotlin.concurrent.thread
 
 private const val PACKET = 188
+private const val SYNC: Byte = 0x47
 private const val CHUNK = PACKET * 11_000 // about 2 MB
 private const val IN_MEMORY = 3 * CHUNK
 
@@ -187,15 +188,23 @@ class LiveTap(private val http: OkHttpClient, private var url: String, private v
         var i = 0
         if (carry > 0) {
             val k = minOf(PACKET - carry, n)
-            System.arraycopy(b, 0, part, carry, k); carry += k; i = k
-            if (carry < PACKET) return
+            if (k < PACKET - carry) { System.arraycopy(b, 0, part, carry, k); carry += k; return }
+            // Whole only if the next packet begins where it should
+            if (k == n || b[k] == SYNC) { System.arraycopy(b, 0, part, carry, k); append(part, 0, PACKET); i = k }
             carry = 0
-            append(part, 0, PACKET)
         }
-        val whole = (n - i) / PACKET * PACKET
-        if (whole > 0) append(b, i, whole)
-        i += whole
-        if (i < n) { System.arraycopy(b, i, part, 0, n - i); carry = n - i }
+        while (i < n) {
+            // A run of whole packets, then find the next start if the channel was cut mid-packet
+            var e = i
+            while (e + PACKET <= n && b[e] == SYNC) e += PACKET
+            if (e > i) append(b, i, e - i)
+            i = e
+            if (i >= n) break
+            if (b[i] == SYNC) { System.arraycopy(b, i, part, 0, n - i); carry = n - i; break }
+            // What came before the gap may itself be broken, but only by one packet, which the player skips
+            i++
+            while (i < n && !(b[i] == SYNC && (i + PACKET >= n || b[i + PACKET] == SYNC))) i++
+        }
     }
 
     private var pid = -1; private var lastPcr = -1L; private var noted = -1L; private var t0 = 0L

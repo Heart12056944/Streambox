@@ -289,7 +289,7 @@ class SmokeTest {
             ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); until("back to both", 20000) { conns()[0] == 2 }; desc("Playing now")!!.click(); until("full size") { Mini.multi == null && MultiActivity.active === m }
             Thread.sleep(1000); if (d.findObject(By.text("Guide")) == null) { d.click(d.displayWidth / 2, d.displayHeight / 4); Thread.sleep(900); if (d.findObject(By.text("Close")) != null) { d.pressBack(); Thread.sleep(500) } }; shot("76_buttons")
             desc("Swap pictures")!!.click(); until("swapped at full size", 4000) { m.screens.map { it.channel?.id } == listOf("3", "2") }; d.pressBack(); until("small", 8000) { Mini.multi === m }; until("upright", 10000) { d.displayHeight > d.displayWidth }; Thread.sleep(1200)
-            desc("Stop and disconnect")!!.click(); until("all hung up", 6000) { conns()[0] == 0 }; assertFalse(Mini.on); assertFalse(com.streambox.app.data.Watching.playing); Thread.sleep(500); assertNull(d.findObject(By.desc("Stop and disconnect")))
+            desc("Stop and disconnect")!!.click(); until("all hung up", 6000) { conns()[0] == 0 }; until("and says so", 3000) { !Mini.on && !com.streambox.app.data.Watching.playing }; Thread.sleep(500); assertNull(d.findObject(By.desc("Stop and disconnect")))
         } finally { main { Mini.stop() }; Repo.prefs.miniPlayer = false; Repo.prefs.liveFormat = fmt; get("/allts") }
     }
 

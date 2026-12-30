@@ -418,6 +418,9 @@ class Screen(QWidget):
         self.show_video()
         self.note.hide()
         self.note.installEventFilter(self)
+        self.link, self.at, self.was, self.lag, self.want = "", 0, None, None, None
+        self.jump = QTimer(self, singleShot=True, interval=350)
+        self.jump.timeout.connect(lambda: self.want is not None and self.go_to(self.want))
         self.watch = QTimer(self, interval=1000)
         self.watch.timeout.connect(self._check)
         self.tries = 0
@@ -467,11 +470,70 @@ class Screen(QWidget):
             self.key, src = None, QUrl.fromLocalFile(self.item["url"])
         else:
             self.key, u = self.app.relay.add(self.item["url"], live)
+            self.link, self.at, self.was, self.lag = u, 0, None, None
             src = QUrl(u)
         self.say("Loading…")
         self.player.setSource(src)
         self.player.play()
         self.watch.start()
+
+    # ----- Pausing and rewinding live channels: times are ms on the channel's own clock -----
+
+    @property
+    def saved(self):
+        return self.app.relay.saved(self.key) if self.item and self.item["kind"] == "live" else None
+
+    def follow(self):
+        """Keeps count of where the picture is. The player's own position can jump when the channel's clock does."""
+        p, was = self.player.position(), self.was
+        if was is not None and 0 <= p - was <= 5000:
+            self.at += p - was
+        if p > 0:
+            self.was = p
+            if self.lag is None and self.saved:     # how far behind the newest it runs normally, which counts as live
+                self.lag = min(20_000, max(2_000, self.saved.clock - self.at))
+
+    def newest(self):
+        return max(self.saved.begin, self.saved.clock - (self.lag or 2_000)) if self.saved else 0
+
+    def behind(self):
+        """How far behind live, or 0 when it's near enough to call it live."""
+        self.follow()
+        d = self.newest() - (self.at if self.want is None else self.want)
+        return d if d >= 4000 else 0
+
+    def go_to(self, t):
+        v = self.saved
+        if not v:
+            return
+        self.want = None
+        t0, at, _ = v.mark(min(max(t, v.begin), self.newest()))
+        paused = self.player.playbackState() == QMediaPlayer.PausedState
+        self.at, self.was = t0, None
+        self.player.setSource(QUrl(f"{self.link}?at={at}"))
+        self.player.pause() if paused else self.player.play()
+
+    def nudge(self, ms):
+        """Several presses in a row add up, and are applied together."""
+        if self.saved:
+            self.follow()
+            self.want = min(max((self.at if self.want is None else self.want) + ms, self.saved.begin), self.newest())
+            self.jump.start()
+
+    def toggle_live(self):
+        self.follow()
+        if self.player.playbackState() == QMediaPlayer.PlayingState:
+            self.player.pause()
+        elif not self.saved:
+            self.open(self.item)
+        else:
+            if self.at < self.saved.begin:      # paused for longer than is kept
+                self.go_to(self.saved.begin)
+            self.player.play()
+
+    def go_live(self):
+        self.go_to(self.newest())
+        self.player.play()
 
     def _status(self, s):
         if s in (QMediaPlayer.BufferedMedia, QMediaPlayer.BufferingMedia) and self.item:
@@ -500,6 +562,7 @@ class Screen(QWidget):
 
     def _check(self):
         """The provider's own reason, while a channel is stuck loading."""
+        self.follow()
         if self.item and self.key and self.player.playbackState() != QMediaPlayer.StoppedState and self.note.isVisible():
             why = self.app.relay.error(self.key)
             if why:
@@ -512,6 +575,8 @@ class Screen(QWidget):
 
     def stop(self):
         self.watch.stop()
+        self.jump.stop()
+        self.want = None
         self.item = None
         if self.key:
             self.app.relay.drop(self.key)
@@ -540,11 +605,13 @@ class PlayerPage(QWidget):
             x.setMinimumWidth(60)
             x.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         self.seek, self.time = QSlider(Qt.Horizontal), QLabel("")
-        self.seek.sliderReleased.connect(lambda: self.screen.player.setPosition(self.seek.value()))
+        self.seek.sliderReleased.connect(lambda: self.screen.go_to(self.seek.value()) if self.item and self.item["kind"] == "live" else self.screen.player.setPosition(self.seek.value()))
         self.pause = button("Pause", self.toggle)
         self.up, self.down = button("▲", lambda: self.step(-1)), button("▼", lambda: self.step(1))
         self.up.setToolTip("Previous channel (Page Up)")
         self.down.setToolTip("Next channel (Page Down)")
+        self.to_live = button("● Live", lambda: (self.screen.go_live(), self.refresh()))
+        self.to_live.setToolTip("Back to live")
         self.last_b = button("Last channel", self.flip)
         self.rec = button("● Record", self.record)
         self.heart = button("♡", self.fav)
@@ -563,6 +630,8 @@ class PlayerPage(QWidget):
         s = QHBoxLayout()
         s.addWidget(self.seek, 1)
         s.addWidget(self.time)
+        s.addWidget(self.to_live)
+        self.to_live.setFocusPolicy(Qt.TabFocus)
         b.addLayout(s)
         c = QHBoxLayout()
         t = QVBoxLayout()
@@ -623,16 +692,19 @@ class PlayerPage(QWidget):
 
     def toggle(self):
         p = self.screen.player
-        if p.playbackState() == QMediaPlayer.PlayingState:
+        if self.item and self.item["kind"] == "live":
+            self.screen.toggle_live()
+        elif p.playbackState() == QMediaPlayer.PlayingState:
             p.pause()
-        elif self.item and self.item["kind"] == "live":
-            self.screen.open(self.item)     # back to live, not to where it was paused
         else:
             p.play()
         self.refresh()
 
     def skip(self, ms):
-        if self.item and self.item["kind"] != "live":
+        if self.item and self.item["kind"] == "live":
+            self.screen.nudge(ms)
+            self.refresh()
+        elif self.item:
             self.screen.player.setPosition(max(0, self.screen.player.position() + ms))
 
     def volume(self, v):
@@ -690,9 +762,18 @@ class PlayerPage(QWidget):
             w.setVisible(live)
         self.last_b.setVisible(live and self.before is not None)
         self.heart.setVisible(i["kind"] in ("live", "movie"))
-        self.seek.setVisible(not live)
-        self.time.setVisible(not live)
+        v = self.screen.saved
+        self.seek.setVisible(not live or bool(v))
+        self.time.setVisible(not live or bool(v))
+        self.to_live.setVisible(live)
         self.pause.setText("Pause" if p.playbackState() == QMediaPlayer.PlayingState else "Play")
+        if live and v:
+            back = self.screen.behind()
+            if not self.seek.isSliderDown():
+                self.seek.setRange(int(v.begin), int(max(v.begin + 1, self.screen.newest())))
+                self.seek.setValue(int(self.screen.at if self.screen.want is None else self.screen.want))
+            self.time.setText(f"-{span(back)}" if back else "Live")
+            self.to_live.setEnabled(bool(back))
         if live:
             now = time.time()
             on = next((s for s in self.app.guide.for_channel(i["ch"]) if s[0] <= now < s[1]), None)
@@ -749,6 +830,11 @@ class MultiPage(QWidget):
         self.all_b = button("All pictures", lambda: self.fill(None), "red")
         self.all_b.hide()
         b.addWidget(self.all_b)
+        # For the full-size picture
+        self.shift = [button("« 10", lambda: self.big and self.big.nudge(-10_000)), button("Pause", self.pause_big), button("10 »", lambda: self.big and self.big.nudge(10_000)), button("● Live", lambda: self.big and self.big.go_live())]
+        for w in self.shift:
+            w.hide()
+            b.addWidget(w)
         self.guide_b = button("Guide", self.toggle_guide)
         b.addWidget(self.guide_b)
         b.addWidget(button("⇄ Swap", self.swap_next))
@@ -823,6 +909,8 @@ class MultiPage(QWidget):
         if self.big not in self.screens or not self.places[self.screens.index(self.big)]["ch"]:
             self.big = None
         self.all_b.setVisible(bool(self.big))
+        self.guide_b.setVisible(not self.big)
+        self.show_shift()
         for s in self.screens:
             s.setVisible(self.big in (None, s))
         if self.big:
@@ -854,6 +942,21 @@ class MultiPage(QWidget):
         super().resizeEvent(e)
         self.size_guide()
 
+    def pause_big(self):
+        if self.big:
+            self.big.toggle_live()
+            self.show_shift()
+
+    def show_shift(self):
+        """Pause and skip buttons, while one picture is at full size."""
+        for w in self.shift:
+            w.setVisible(bool(self.big))
+        if self.big:
+            back = self.big.behind()
+            self.shift[1].setText("Pause" if self.big.player.playbackState() == QMediaPlayer.PlayingState else "Play")
+            self.shift[3].setEnabled(bool(back))
+            self.shift[3].setText(f"● Live  -{span(back)}" if back else "● Live")
+
     def swap(self, a, b):
         self.places = core.swap_places(self.places, a, b)
         self.screens[a], self.screens[b] = self.screens[b], self.screens[a]
@@ -879,6 +982,8 @@ class MultiPage(QWidget):
             self.show_places(new)
         if self.under.isVisible():
             self.guide.viewport().update()
+        if self.big:
+            self.show_shift()
         self.ask_first()
 
     def ask_first(self):
@@ -1007,6 +1112,8 @@ class MultiPage(QWidget):
             s.deleteLater()
         self.screens, self.places, self.heard, self.at, self.big = [], [], 0, 0, None
         self.all_b.hide()
+        self.show_shift()
+        self.guide_b.show()
         self.under.hide()
         self.ask_first()
         self.guide_b.setText("Guide")
@@ -1483,13 +1590,17 @@ class App(QMainWindow):
                     fn()
             for s in seq:
                 QShortcut(QKeySequence(s), self, run)
-        p = self.player
-        key(["Space", "Media Play"], p.toggle)
+        p, m = self.player, self.multi
+
+        def both(seq, single, big):
+            """For the player, or multiscreen's full-size picture."""
+            key(seq, lambda: single() if self.pages.currentWidget() is p else self.pages.currentWidget() is m and m.big and not isinstance(QApplication.focusWidget(), QLineEdit) and big(), True)
+        both(["Space", "Media Play"], p.toggle, m.pause_big)
         key(["F", "F11"], self.toggle_full)
         key(["PgUp"], lambda: p.step(-1))
         key(["PgDown"], lambda: p.step(1))
-        key(["Left"], lambda: p.skip(-10_000))
-        key(["Right"], lambda: p.skip(10_000))
+        both(["Left"], lambda: p.skip(-10_000), lambda: m.big.nudge(-10_000))
+        both(["Right"], lambda: p.skip(10_000), lambda: m.big.nudge(10_000))
         key(["Up"], lambda: p.vol.setValue(p.vol.value() + 5))
         key(["Down"], lambda: p.vol.setValue(p.vol.value() - 5))
         key(["Backspace"], p.flip)
