@@ -275,7 +275,7 @@ class TvTest {
         until("four playing") { c.screens.size == 4 && c.screens.all { it.player?.isPlayingNow() == true } }; shot("t55_multi_four")
         Thread.sleep(1500); hold(OK); ok("Make this one bigger"); until("bigger", 3000) { c.big != null }; Thread.sleep(1000); shot("t56_multi_big")
         hold(OK); ok("Remove this screen"); until("removed", 3000) { c.screens.size == 3 }
-        key(OK, 1); if (d.wait(Until.findObject(By.text("Watch full screen")), 1500) == null) key(OK); ok("Watch full screen")
+        key(OK, 1); if (d.wait(Until.findObject(By.text("Watch full screen")), 1500) == null) key(OK); ok("Open in the normal player")
         until("full screen") { PlayerController.active != null && Watching.playing }; Thread.sleep(2000); key(BACK); until("back in multiscreen") { MultiActivity.active?.screens?.any { it.player?.isPlayingNow() == true } == true }; Thread.sleep(1500)
         key(BACK); until("left", 6000) { MultiActivity.active == null && !Watching.playing }; assertEquals(3, Repo.prefs.multi("t1")!!.channels.size)
         open("Sports"); ok("Hockey Channel 2"); until("playing") { Watching.playing }; val was = ctl().current!!.id; key(OK); ok("Multiscreen"); see("Tick 2 to 4"); Thread.sleep(800); ok(if (was == "3") "Hockey Channel 4" else "Hockey Channel 3"); go("Watch 2"); key(OK); until("from the player") { MultiActivity.active?.screens?.first()?.channel?.id == was }; key(BACK)
@@ -311,6 +311,10 @@ class TvTest {
         see("Queue a program"); Thread.sleep(900); go("Search programs"); type("world juniors"); see("World Junior"); shot("t78_queue_search"); key(BACK, 1, 800)
         if (d.findObject(By.text("Queue a program")) == null) fail2<Unit>("Back closed the search"); go("Hockey Channel"); key(OK); until("queued with the remote", 6000) { queued() == had + 1 }
         see("Queue for place"); shot("t79_queue"); ok("World Junior"); until("taken off", 5000) { queued() == had }; go("Close"); key(OK); Thread.sleep(800); assertNotNull(focus())
+        // OK twice for full size, Back to all of them, which never stopped
+        Thread.sleep(600); val players = c.screens.map { it.player }; key(OK, 2, 40); until("full size", 4000) { c.fullAt >= 0 && c.sound == c.fullAt }; Thread.sleep(700); shot("t81_full"); val one = c.fullAt; key(RIGHT, 1, 400); key(DOWN, 1, 400); assertEquals(one, c.fullAt); assertNull(d.findObject(By.text("Watch full screen")))
+        key(BACK, 1, 800); assertTrue(c.fullAt < 0); assertNotNull(MultiActivity.active); assertEquals(players, c.screens.map { it.player }); until("all still playing", 8000) { c.screens.all { it.player?.isPlayingNow() == true } }; assertNotNull("remote has something to be on", focus()); shot("t82_all")
+        key(OK); ok("Watch full screen"); until("from the menu", 4000) { c.fullAt >= 0 }; Thread.sleep(600); key(OK, 2, 40); until("OK twice goes back too", 4000) { c.fullAt < 0 }; Thread.sleep(600)
         // It asks before switching: keep, switch now, and no answer
         fun soon(id: String, t: String, secs: Long) = main { c.put(0, Preset(id, "Hockey Channel $id"), NextShow(Preset(id, "Hockey Channel $id"), t, nowSec() + secs, nowSec() + 3000)) }
         assertEquals("4", c.screens[0].channel!!.id); soon("7", "Overtime", 15); see("Overtime is about to start"); expectFocus("Keep watching"); shot("t80_ask"); key(OK); gone("Overtime is about"); Thread.sleep(14000)

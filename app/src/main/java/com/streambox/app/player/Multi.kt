@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -30,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -73,6 +75,7 @@ import com.streambox.app.ui.Pal
 import com.streambox.app.ui.StreamboxTheme
 import com.streambox.app.ui.TvAlerts
 import com.streambox.app.ui.TvPairPrompt
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.decodeFromString
@@ -250,6 +253,14 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
         s.player?.let { it.trackSelectionParameters = it.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, i != sound).build() }
     }
 
+    /** The [Screen.key] of the picture filling the screen, if any. The others go on playing out of sight. */
+    var full by mutableStateOf<Int?>(null)
+    val fullAt get() = screens.indexOfFirst { it.key == full && it.channel != null }
+    fun fill(i: Int?) {
+        full = i?.let { screens.getOrNull(it)?.takeIf { s -> s.channel != null }?.key }
+        if (full != null) hear(i!!)
+    }
+
     private var mine = false // so closing doesn't speak for whatever started playing after this
     private fun updateWatching() {
         val on = screens.any { it.player?.isPlaying == true }
@@ -350,12 +361,16 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
     val back = remember { FocusRequester() }
     var now by remember { mutableLongStateOf(nowSec()) }
     var hidden by remember { mutableStateOf(emptyList<NextShow>()) } // questions closed without an answer
+    val scope = rememberCoroutineScope()
+    var second by remember { mutableStateOf<Pair<Int, Job>?>(null) } // the remote: a second OK soon after the first
     LaunchedEffect(Unit) { while (true) { c.due(); now = nowSec(); delay(1000) } }
     val asks = c.setup.asks(now).filter { it.second !in hidden }
     if (asks.isNotEmpty()) SwitchDialog(c, asks, now) { hidden = hidden + asks.map { it.second } }
     LaunchedEffect(guide) { if (!guide && Tv.on) { withFrameNanos { }; runCatching { back.requestFocus() } } }
     LaunchedEffect(poke, c.screens.map { it.channel }) { names = true; delay(5000); names = false }
     val mem = rememberFocusMemory()
+    fun fill(i: Int?) { if (i != null) { guide = false; target = i }; c.fill(i); poke++ }
+    BackHandler(c.fullAt >= 0) { fill(null) }
 
     val limit by produceState<Int?>(null, c.pid) {
         value = runCatching { Repo.client(c.pid)?.account()?.maxConnections?.toIntOrNull() }.getOrNull()?.takeIf { it > 0 }
@@ -370,21 +385,35 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
         val short = maxHeight < 480.dp // a phone on its side
         val top = if (!guide) maxHeight else if (wide) minOf(maxWidth / n * (9f / 16f), maxHeight * if (short) 0.36f else 0.5f) else maxHeight * 0.42f
         val places = if (guide && wide) List(n) { Place(maxWidth.value / n * it, 0f, maxWidth.value / n, top.value) } else multiPlaces(n, c.big, maxWidth.value, top.value)
+        val full = c.fullAt
         c.screens.forEachIndexed { i, s ->
-            val r = places[i]
+            // Out of sight means off to the side: taking a picture away altogether would stop its video
+            val r = if (full < 0) places[i] else if (i == full) Place(0f, 0f, maxWidth.value, maxHeight.value) else places[i].let { Place(it.x + maxWidth.value * 2, it.y, it.w, it.h) }
             key(s.key) {
                 Tile(
-                    s, heard = i == c.sound, names = names || guide, chosen = guide && i == at,
+                    s, heard = i == c.sound, names = names || guide, chosen = guide && i == at, full = i == full,
                     modifier = Modifier.offset(r.x.dp, r.y.dp).size(r.w.dp, r.h.dp)
+                        .focusProperties { canFocus = full < 0 || i == full }
                         .then(if (i == at) Modifier.focusRequester(back) else Modifier)
-                        .tvFocus(mem, "${s.key}", first = i == c.sound).multiKeys { target = i; guide = true }
+                        .tvFocus(mem, "${s.key}", first = i == c.sound).multiKeys { fill(null); target = i; guide = true }
                         .remoteLongPress({ if (s.used) menu = i else onChoose() }, menu = true),
                     onFocus = { poke++; target = i },
                     onLong = { if (s.used) menu = i else onChoose() },
+                    onDouble = if (s.channel == null) null else ({ fill(if (i == full) null else i) }),
                 ) {
+                    val seen = names
                     poke++
                     target = i
+                    val again = second?.takeIf { it.first == s.key && it.second.isActive }
+                    second?.second?.cancel()
                     when {
+                        again != null && s.channel != null -> fill(if (i == full) null else i)
+                        Tv.on && s.channel != null && s.error == null -> { // the menu waits a moment, in case OK is pressed twice
+                            val heard = i == c.sound
+                            if (!heard) c.hear(i)
+                            second = s.key to scope.launch { delay(400); if (heard) menu = i }
+                        }
+                        i == full && !seen -> {} // the first tap only brings back the name and button
                         s.channel == null -> if (guide) {} else if (s.used) menu = i else onChoose()
                         s.error != null -> c.retry(i)
                         i != c.sound -> c.hear(i)
@@ -394,7 +423,9 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
             }
         }
         // Phones: a plain button, shown with the names
-        if (names && !Tv.on && !guide && c.screens.any { it.used }) Row(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+        if (names && !Tv.on && full >= 0) TextButton(onClick = { fill(null) }, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(Color(0xCC1E1E1E))) {
+            Text("All pictures", color = Color.White)
+        } else if (names && !Tv.on && !guide && c.screens.any { it.used }) Row(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
             val pill = Modifier.clip(RoundedCornerShape(50)).background(Color(0xCC1E1E1E))
             TextButton(onClick = { guide = true }, modifier = pill) { Text("Guide", color = Color.White) }
             Spacer(Modifier.width(8.dp))
@@ -425,8 +456,9 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
                 Column {
                     s.next?.let { x -> Text("Next, at ${fmtTime(x.at)}: ${x.title} on ${x.channel.name}", color = Pal.Blue, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 6.dp)) }
                     if (i != c.sound && s.channel != null) MenuRow("Listen to this one") { pick { c.hear(i) } }
-                    if (s.channel != null) MenuRow("Watch full screen", Modifier.tvFocus(rows, "full", first = true)) { pick { onFull(i) } }
-                    MenuRow("TV guide", Modifier.tvFocus(rows, "guide", first = s.channel == null)) { pick { target = i; guide = true } }
+                    if (s.channel != null) MenuRow(if (i == c.fullAt) "Back to all pictures" else "Watch full screen", Modifier.tvFocus(rows, "full", first = true)) { pick { fill(if (i == c.fullAt) null else i) } }
+                    if (s.channel != null) MenuRow("Open in the normal player") { pick { onFull(i) } }
+                    MenuRow("TV guide", Modifier.tvFocus(rows, "guide", first = s.channel == null)) { pick { fill(null); target = i; guide = true } }
                     s.queue.lastOrNull { it.start <= now && it.end > now }?.let { x -> MenuRow("Switch to ${x.title}") { pick { c.take(i, x) } } } // put off earlier
                     MenuRow(if (s.queue.isEmpty()) "Queue a program for this place" else "Queue (${s.queue.size})") { pick { if (s.queue.isEmpty()) queueing = i else queue = i } }
                     MenuRow("Choose channels") { pick(onChoose) }
@@ -463,14 +495,14 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
 @OptIn(UnstableApi::class)
 @kotlin.OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Tile(s: Screen, heard: Boolean, names: Boolean, chosen: Boolean, modifier: Modifier, onFocus: () -> Unit, onLong: () -> Unit, onClick: () -> Unit) {
+private fun Tile(s: Screen, heard: Boolean, names: Boolean, chosen: Boolean, full: Boolean, modifier: Modifier, onFocus: () -> Unit, onLong: () -> Unit, onDouble: (() -> Unit)?, onClick: () -> Unit) {
     val source = remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     LaunchedEffect(focused) { if (focused) onFocus() }
     val label = s.channel?.name ?: "Add a channel"
     Box(
         modifier.semantics { contentDescription = label + if (heard && s.channel != null) ", sound on" else "" }
-            .combinedClickable(source, null, onLongClick = if (Tv.on) null else onLong, onClick = onClick).padding(1.dp),
+            .combinedClickable(source, null, onLongClick = if (Tv.on) null else onLong, onDoubleClick = if (Tv.on) null else onDouble, onClick = onClick).padding(1.dp),
         contentAlignment = Alignment.Center,
     ) {
         val p = s.player
@@ -510,7 +542,7 @@ private fun Tile(s: Screen, heard: Boolean, names: Boolean, chosen: Boolean, mod
             if (heard) { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = Pal.Blue, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)) }
             Text(label + (s.next?.let { " · next ${fmtTime(it.at)} ${it.title}" + if (s.queue.size > 1) " +${s.queue.size - 1}" else "" } ?: ""), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        if (chosen || focused && Tv.on) Box(Modifier.matchParentSize().border(3.dp, Pal.Yellow))
+        if (full) {} else if (chosen || focused && Tv.on) Box(Modifier.matchParentSize().border(3.dp, Pal.Yellow))
         else if (heard && names && s.channel != null) Box(Modifier.matchParentSize().border(1.dp, Pal.Blue))
     }
 }

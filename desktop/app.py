@@ -698,6 +698,7 @@ class MultiPage(QWidget):
     def __init__(self, app):
         super().__init__()
         self.app, self.screens, self.places, self.heard, self.at = app, [], [], 0, 0
+        self.big = None     # the picture filling the space; the others go on playing out of sight
         self.area = QWidget()
         self.grid = QGridLayout(self.area)
         self.grid.setContentsMargins(0, 0, 0, 0)
@@ -724,6 +725,9 @@ class MultiPage(QWidget):
         b = QHBoxLayout(self.bar)
         self.text = label("", "muted")
         b.addWidget(self.text, 1)
+        self.all_b = button("All pictures", lambda: self.fill(None), "red")
+        self.all_b.hide()
+        b.addWidget(self.all_b)
         self.guide_b = button("Guide", self.toggle_guide)
         b.addWidget(self.guide_b)
         b.addWidget(button("Choose channels", lambda: app.pick_multi()))
@@ -776,11 +780,34 @@ class MultiPage(QWidget):
         s = Screen(self.app)
         s.setAttribute(Qt.WA_StyledBackground)
         s.clicked.connect(lambda: s in self.screens and self.hear(self.screens.index(s)))
-        s.double.connect(lambda: s in self.screens and self.full(self.screens.index(s)))
+        s.double.connect(lambda: s in self.screens and self.fill(None if s is self.big else s))
         s.menu.connect(lambda at: s in self.screens and self.menu(self.screens.index(s), at))
         return s
 
+    def fill(self, s):
+        """One picture as large as it goes, or None for all of them again."""
+        if s and not self.places[self.screens.index(s)]["ch"]:
+            return
+        if s and self.under.isVisibleTo(self):
+            self.toggle_guide()
+        self.big = s
+        self.lay_out()
+        self.hear(self.screens.index(s) if s else self.at)
+
     def lay_out(self):
+        if self.big not in self.screens or not self.places[self.screens.index(self.big)]["ch"]:
+            self.big = None
+        self.all_b.setVisible(bool(self.big))
+        for s in self.screens:
+            s.setVisible(self.big in (None, s))
+        if self.big:
+            for s in self.screens:
+                self.grid.removeWidget(s)
+            for k in range(core.MOST):
+                self.grid.setRowStretch(k, int(k == 0))
+                self.grid.setColumnStretch(k, int(k == 0))
+            self.grid.addWidget(self.big, 0, 0)
+            return
         n, row = len(self.screens), self.under.isVisibleTo(self)
         places = [(0, k, 1, 1) for k in range(n)] if row else {1: [(0, 0, 1, 2)], 2: [(0, 0, 1, 2), (1, 0, 1, 2)], 3: [(0, 0, 1, 2), (1, 0, 1, 1), (1, 1, 1, 1)],
                                                               4: [(0, 0, 1, 1), (0, 1, 1, 1), (1, 0, 1, 1), (1, 1, 1, 1)]}.get(n, [])
@@ -855,7 +882,7 @@ class MultiPage(QWidget):
         guide = self.under.isVisibleTo(self)
         for i, s in enumerate(self.screens):
             s.sound.setMuted(i != self.heard)
-            s.setStyleSheet(f"Screen {{ background: {YELLOW if guide and i == k else BLUE if i == self.heard else '#000'} }}")
+            s.setStyleSheet(f"Screen {{ background: {YELLOW if guide and i == k else BLUE if i == self.heard and not self.big else '#000'} }}")
             x = self.places[i]
             if not x["ch"]:
                 s.say(f"{x['next']['title']}\nStarts at {clock(x['next']['start'])}")
@@ -877,7 +904,9 @@ class MultiPage(QWidget):
         x, m = self.places[k], QMenu(self)
         if x["ch"]:
             m.addAction("Listen to this one", lambda: self.hear(k))
-            m.addAction("Watch full size", lambda: self.full(k))
+            big = self.screens[k] is self.big
+            m.addAction("Back to all pictures" if big else "Watch full size", lambda: self.fill(None if big else self.screens[k]))
+            m.addAction("Open in the normal player", lambda: self.full(k))
         m.addAction("Change it from the guide", lambda: (self.hear(k), self.under.isVisible() or self.toggle_guide()))
         m.addAction("Queue a program for this picture", lambda: self.queue(k))
         if x["next"]:
@@ -905,6 +934,7 @@ class MultiPage(QWidget):
     def toggle_guide(self):
         show = self.under.isHidden()
         if show:
+            self.big = None
             self.cats.blockSignals(True)
             self.cats.clear()
             for name, cid in self.app.cat_names():
@@ -931,7 +961,8 @@ class MultiPage(QWidget):
             self.grid.removeWidget(s)
             s.hide()
             s.deleteLater()
-        self.screens, self.places, self.heard, self.at = [], [], 0, 0
+        self.screens, self.places, self.heard, self.at, self.big = [], [], 0, 0, None
+        self.all_b.hide()
         self.under.hide()
         self.ask_first()
         self.guide_b.setText("Guide")
@@ -1310,7 +1341,9 @@ class App(QMainWindow):
         key(["Escape"], self.escape, True)
 
     def escape(self):
-        if self.isFullScreen():
+        if self.pages.currentWidget() is self.multi and self.multi.big:
+            self.multi.fill(None)
+        elif self.isFullScreen():
             self.toggle_full()
         elif self.pages.currentWidget() is self.multi and self.multi.under.isVisible():
             self.multi.toggle_guide()

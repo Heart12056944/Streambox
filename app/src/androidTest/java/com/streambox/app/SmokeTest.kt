@@ -244,6 +244,12 @@ class SmokeTest {
         d.findObjects(By.textContains("The Office")).first { it.visibleBounds.height() > 5 }.longClick(); tap("Add to multiscreen"); see("Where should it go?"); shot("62_where"); (desc("Place 3") ?: fail2("place 3")).click()
         until("three", 6000) { c.screens.size == 3 && c.screens[2].used }; Thread.sleep(600); shot("63_three")
         d.pressBack(); gone("Choosing for place"); Thread.sleep(600)
+        // Double tap for full size, Back to all of them, which never stopped
+        until("two playing", 20000) { playing() >= 2 }; val before = c.screens.map { it.player }; val b0 = desc(c.screens[0].channel!!.name)!!.visibleBounds
+        fun twice(x: Int, y: Int) { d.click(x, y); Thread.sleep(60); d.click(x, y) }
+        twice(b0.centerX(), b0.centerY()); until("full size", 4000) { c.fullAt == 0 && c.sound == 0 }; Thread.sleep(700); shot("67_full"); desc(c.screens[0].channel!!.name)!!.visibleBounds.let { assertTrue("fills it: $it", it.width() > d.displayWidth * 0.95) }
+        assertTrue(playing() >= 2); d.pressBack(); until("back to all", 4000) { c.fullAt < 0 }; assertNotNull(MultiActivity.active); Thread.sleep(700); shot("68_all"); assertEquals(b0, desc(c.screens[0].channel!!.name)!!.visibleBounds); assertEquals(before, c.screens.map { it.player }); assertTrue(playing() >= 2)
+        twice(b0.centerX(), b0.centerY()); until("full again", 4000) { c.fullAt == 0 }; Thread.sleep(500); twice(d.displayWidth / 2, d.displayHeight / 2); until("double tap goes back too", 4000) { c.fullAt < 0 }; Thread.sleep(600)
         // Queue two more for the first place, from its menu
         desc(c.screens[0].channel!!.name)!!.longClick(); tap("Queue a program for this place"); see("Queue a program"); type("world juniors"); see("World Junior"); Thread.sleep(500); shot("64_queue_search"); d.findObjects(By.textContains("World Junior"))[0].click(); until("queued", 5000) { c.screens[0].queue.size == 1 }
         see("Queue for place 1"); tap("Add a program"); see("Queue a program"); type("canucks"); see("Vancouver Canucks"); Thread.sleep(500); d.findObjects(By.textContains("Vancouver Canucks"))[2].click(); until("two queued", 5000) { c.screens[0].queue.size == 2 }; see("Queue for place 1"); shot("65_queue")

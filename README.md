@@ -40,7 +40,9 @@ Search by channel or by program, or add from the TV guide:
 - **Phone:** hold a program down, then Add to multiscreen.
 - **PC:** right-click a program, then Add to multiscreen.
 
-Programs that haven't started are queued: the place switches to each one when it starts, while multiscreen is open. Just before, it asks: Keep watching puts the switch off for 15 minutes, and no answer lets it switch. A picture's menu shows its queue. Inside multiscreen, the guide opens under the pictures and changes the one you're on.
+Programs that haven't started are queued: the place switches to each one when it starts, while multiscreen is open. Just before, it asks: Keep watching puts the switch off for 15 minutes, and no answer lets it switch. A picture's menu shows its queue. Double-click a picture (double tap, or OK twice) to fill the screen with it, and Back or Escape for all of them again.
+
+Inside multiscreen, the guide opens under the pictures and changes the one you're on.
 
 ## Windows and Linux
 
