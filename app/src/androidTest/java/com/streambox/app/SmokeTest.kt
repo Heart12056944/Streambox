@@ -285,9 +285,9 @@ class SmokeTest {
             see("Playing on Bedroom Fire TV"); assertFalse("not on the phone too", Watching.playing); shot("43_phone_as_remote")
             press("Next channel"); until("next") { asks.size == 2 }; assertEquals("3", asks[1].items[asks[1].index].id)
             Thread.sleep(1500); st = st.copy(item = asks[1].items[4]); until("follows the TV", 8000) { (CastManager.listener as? PlayerController)?.current?.id == "5" }; assertEquals("only followed, not resent", 2, asks.size)
-            press("Pause"); until("pause") { "toggle" in did }; d.pressBack(); see("On Bedroom Fire TV"); tap("On Bedroom Fire TV"); see("Playing on Bedroom Fire TV"); Thread.sleep(1000); assertEquals("reopening doesn't restart it", 2, asks.size)
+            press("Pause"); until("pause") { "toggle" in did }; d.pressBack(); until("upright again", 10000) { d.displayHeight > d.displayWidth && d.findObject(By.text("On Bedroom Fire TV")) != null }; Thread.sleep(1500); tap("On Bedroom Fire TV"); see("Playing on Bedroom Fire TV"); Thread.sleep(1000); assertEquals("reopening doesn't restart it", 2, asks.size)
             d.pressBack(); home(); tap("Search everything"); type("hockey movie"); tap("★ 7.5"); d.wait(Until.findObject(By.text(Pattern.compile("Play|Resume.*"))), 8000).click(); until("movie sent") { asks.size == 3 }; assertEquals("movie", asks[2].items[0].kind)
-            st = st.copy(pos = 70_000, playing = true); Thread.sleep(2500); shot("44_remote_movie"); d.pressBack(); Thread.sleep(800)
+            st = st.copy(pos = 70_000, playing = true); Thread.sleep(2500); shot("44_remote_movie"); d.pressBack(); Thread.sleep(2000)
             assertTrue("place remembered on the phone", (Repo.prefs.progressFor("t1", "movie", "100")?.pos ?: 0) in 69_000..80_000)
             home(); tap("Stop"); until("stopped") { "stop" in did }; until("let go", 5000) { CastManager.connectedName == null }
             desc("Play on a TV")!!.click(); tap("Bedroom Fire TV"); see("On Bedroom Fire TV"); tv.stop(); until("notices the TV is gone", 40000) { CastManager.connectedName == null }
@@ -296,7 +296,7 @@ class SmokeTest {
 
     @Test fun m_shows_not_channels() {
         Repo.prefs.liveLayout = "guide"; home(); tap("LIVE TV"); tap("NHL Stanley Cup"); see("Columbus Blue Jackets @ Boston Bruins"); see("Dallas Stars @ Ottawa Senators"); see("Starts at"); see("Nothing scheduled"); shot("50_games_in_bar")
-        home(); tap("LIVE TV"); tap("Sports"); desc("Search")!!.click(); type("office"); see("- The Office"); shot("51_search_by_show")
+        home(); tap("LIVE TV"); tap("Sports"); see("Jump to now"); Thread.sleep(800); desc("Search", 15000)!!.click(); type("office"); see("- The Office"); shot("51_search_by_show")
         val e = runBlocking { GuideCache.search(ctx, "t1", listOf("Office")) }.first { it.start > nowSec() }
         val chans = runBlocking { Repo.client("t1")!!.liveStreams() }; val here = chans.first { it.epgChannelId == e.channel }; val entry = EpgEntry(e.title, "", e.start, e.end)
         inst.runOnMainSync { assertTrue(AlertAlarms.toggleEvent(ctx, "t1", here, entry)) }
