@@ -385,9 +385,9 @@ fun SwitchDialog(c: MultiController, asks: List<Pair<Int, NextShow>>, now: Long,
                     Text("${x.title} ${if (x.start > now) "is about to start" else "is on"}, ${x.channel.name}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text("Place ${i + 1} switches in ${(x.at - now).coerceAtLeast(0)} seconds. It's showing ${c.screens.getOrNull(i)?.channel?.name.orEmpty()}.", color = Pal.Blue, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Row(Modifier.padding(top = 6.dp)) {
-                        Button(onClick = { c.hold(i, x) }, colors = ButtonDefaults.buttonColors(containerColor = Pal.Red, contentColor = Color.White), modifier = Modifier.tvFocus(mem, "keep$i", first = k == 0)) { Text("Keep watching") }
+                        Button(onClick = { c.hold(i, x) }, colors = ButtonDefaults.buttonColors(containerColor = Pal.Red, contentColor = Color.White), modifier = Modifier.tvRing(RoundedCornerShape(50)).tvFocus(mem, "keep$i", first = k == 0)) { Text("Keep watching") }
                         Spacer(Modifier.width(10.dp))
-                        OutlinedButton(onClick = { c.take(i, x) }) { Text("Switch now", color = Color.White) }
+                        OutlinedButton(onClick = { c.take(i, x) }, modifier = Modifier.tvRing(RoundedCornerShape(50))) { Text("Switch now", color = Color.White) }
                     }
                 }
                 Text("Keep watching asks again in 15 minutes.", color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
