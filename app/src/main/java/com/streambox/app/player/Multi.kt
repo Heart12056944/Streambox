@@ -18,6 +18,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
@@ -453,7 +455,7 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
             onDismissRequest = { menu = null },
             title = { Text(s.channel?.name ?: s.next?.title ?: "Screen ${i + 1}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
-                Column {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
                     s.next?.let { x -> Text("Next, at ${fmtTime(x.at)}: ${x.title} on ${x.channel.name}", color = Pal.Blue, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 6.dp)) }
                     if (i != c.sound && s.channel != null) MenuRow("Listen to this one") { pick { c.hear(i) } }
                     if (s.channel != null) MenuRow(if (i == c.fullAt) "Back to all pictures" else "Watch full screen", Modifier.tvFocus(rows, "full", first = true)) { pick { fill(if (i == c.fullAt) null else i) } }

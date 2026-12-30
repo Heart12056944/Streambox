@@ -268,7 +268,7 @@ class TvTest {
         home(); open("LIVE TV", "Multiscreen"); see("Tick 2 to 4 channels"); expectFocus("Hockey Channel 1"); ok("Hockey Channel 3"); ok("Hockey Channel 4"); shot("t51_multi_pick"); go("Watch 2"); key(OK)
         until("both playing") { MultiActivity.active?.screens?.let { l -> l.size == 2 && l.all { it.player?.isPlayingNow() == true } } == true }; val c = MultiActivity.active!!; Thread.sleep(1000); key(UP, 2); key(DOWN); shot("t52_multi_two")
         assertEquals(0, c.sound); assertEquals(listOf(true, false), c.hears())
-        key(OK); until("sound moves", 4000) { c.sound == 1 }; until("only one with sound", 8000) { c.hears() == listOf(false, true) }
+        key(OK); until("sound moves", 4000) { c.sound == 1 }; until("only one with sound", 8000) { c.hears() == listOf(false, true) }; Thread.sleep(700)
         key(OK); see("Watch full screen"); shot("t53_multi_menu"); ok("Choose channels"); see("Tick 2 to 4"); Thread.sleep(800); ok("Hockey Channel 5"); go("Watch 3"); key(OK)
         until("three playing") { c.screens.size == 3 && c.screens.all { it.player?.isPlayingNow() == true } }; shot("t54_multi_three")
         Thread.sleep(1500); key(KeyEvent.KEYCODE_MENU); ok("Choose channels"); see("Tick 2 to 4"); Thread.sleep(800); ok("Hockey Channel 6"); go("Watch 4"); key(OK)

@@ -205,7 +205,7 @@ class SmokeTest {
         val c = MultiActivity.active!!
         fun playing(): Int { var r = 0; inst.runOnMainSync { r = c.screens.count { it.player?.isPlaying == true } }; return r }
         until("two playing") { playing() == 2 }; shot("30_multi_two"); desc("Hockey Channel 2")!!.click(); until("sound moves", 4000) { c.sound == 1 }
-        desc("Hockey Channel 2")!!.longClick(); tap("Make this one bigger"); until("bigger", 3000) { c.big == 1 }; Thread.sleep(800); shot("31_multi_big")
+        desc("Hockey Channel 2")!!.longClick(); see("Watch full screen"); repeat(6) { if (d.findObject(By.text("Remove this screen")) == null) { d.findObject(By.scrollable(true))?.scroll(androidx.test.uiautomator.Direction.DOWN, 0.6f); Thread.sleep(400) } }; assertNotNull("the end of the menu can be reached", d.findObject(By.text("Remove this screen"))); shot("34_menu_end"); tap("Make this one bigger"); until("bigger", 3000) { c.big == 1 }; Thread.sleep(800); shot("31_multi_big")
         desc("Hockey Channel 2")!!.click(); see("Watch full screen"); shot("32_multi_menu"); (d.wait(Until.findObjects(By.text("Choose channels")), 5000) ?: fail2("menu")).last().click(); see("Tick 2 to 4"); tap("Hockey Channel 3"); tapExact("Watch 3"); until("three") { playing() == 3 }; shot("33_multi_three")
         d.pressBack(); until("stopped", 5000) { !Watching.playing && MultiActivity.active == null }
     }

@@ -428,6 +428,7 @@ class Screen(QWidget):
             self.menu.emit(e.globalPosition().toPoint()) if e.button() == Qt.RightButton else self.clicked.emit()
         elif e.type() == QEvent.MouseButtonDblClick:
             self.double.emit()
+            return True     # or the widget behind passes it on again, and it undoes itself
         elif e.type() == QEvent.MouseMove:
             self.app.stirred()
         return False
