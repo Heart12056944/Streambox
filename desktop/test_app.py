@@ -125,7 +125,7 @@ w.go("multi"); assert not S.isVisible() and w.pages.currentWidget() is M and M.a
 w.escape(); w.close_player(); until("all hung up", lambda: get("/conns")[0] == 0); assert not S.isVisible() and not M.places; w.store.set("small", False)
 # ----- pausing and rewinding live channels -----
 w.go("live"); get("/connsreset"); w.play_channel(ch["2"]); until("plays", lambda: s.playing); QTest.qWait(14000); w.player.refresh(); assert s.behind() == 0 and w.player.time.text() == "Live", (s.at, s.saved.clock, s.lag)
-w.player.toggle(); p0 = s.at; c0 = s.saved.clock; QTest.qWait(6000); s.follow(); assert abs(s.at - p0) < 300 and s.saved.clock > c0 + 3500 and get("/conns") == [1, 1]
+w.player.toggle(); p0 = s.at; c0 = s.saved.clock; QTest.qWait(6000); s.follow(); assert abs(s.at - p0) < 300 and s.saved.clock > c0 + 3500 and get("/conns") == [1, 1], (p0, s.at, c0, s.saved.clock, get("/conns"), s.player.position())
 w.player.toggle(); until("plays on", lambda: s.playing); QTest.qWait(1500); assert p0 < (s.follow() or s.at) < p0 + 3000 and s.behind() > 4000, (p0, s.at, s.behind()); shot("40_behind")
 w.player.skip(-5000); w.player.skip(-5000); until("ten back", lambda: s.want is None and s.playing and s.behind() > 12_000); w.player.refresh(); assert w.player.time.text().startswith("-") and w.player.to_live.isEnabled(); shot("41_back"); until("picture", lambda: lit(s) > 4)
 b = s.behind(); w.player.skip(10_000); until("ten on", lambda: s.want is None and s.playing and s.behind() < b - 6000); w.player.to_live.click(); until("live", lambda: s.playing and s.behind() == 0); assert get("/conns") == [1, 1]
