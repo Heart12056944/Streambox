@@ -98,7 +98,7 @@ object Mini {
         if (!on || asleep) return
         asleep = true
         multi?.stop()
-        single?.let { it.saveProgress(); wasPlaying = it.player.playWhenReady; it.visible = false; it.player.stop() }
+        single?.let { it.saveProgress(); wasPlaying = it.player.playWhenReady; if (it.isLive) it.letGo() else it.player.stop(); it.visible = false }
     }
 
     fun wake() {
@@ -107,7 +107,7 @@ object Mini {
         multi?.start()
         single?.let {
             it.visible = true
-            if (it.isLive) it.playCurrent() else { it.player.prepare(); it.player.playWhenReady = wasPlaying }
+            if (!it.isLive) { it.player.prepare(); it.player.playWhenReady = wasPlaying }
         }
     }
 

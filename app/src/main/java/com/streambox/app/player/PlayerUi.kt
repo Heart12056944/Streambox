@@ -145,8 +145,16 @@ class PlayerController(
         private set
     private var seekJob: Job? = null
 
+    /** Live channels go through this, so they can be paused and rewound. */
+    val live = LiveShift(player, onFail = { code -> buffering = false; showPlaying(false); error = code?.let { httpProblem(it) } ?: NO_CONNECTION }, onDirect = { playDirect(it) })
+    val canShift get() = isLive && !casting && live.on
+
     fun nudge(ms: Long) {
-        if (isLive) return
+        if (isLive) {
+            if (canShift) live.nudge(ms) else notice = if (casting) "Live channels can't be rewound on the TV" else "This channel can't be paused or rewound"
+            show()
+            return
+        }
         val end = duration().let { if (it > 0) it - 2_000 else Long.MAX_VALUE }
         val to = ((seekTarget ?: position()) + ms).coerceIn(0, end.coerceAtLeast(0))
         seekTarget = to
@@ -171,7 +179,7 @@ class PlayerController(
 
     private fun showPlaying(on: Boolean) {
         isPlaying = on
-        Watching.playing = on && !casting && !isLocal
+        Watching.playing = (on || live.on) && !casting && !isLocal // a paused channel still has its connection
         onPlayingChanged()
     }
 
@@ -183,7 +191,7 @@ class PlayerController(
                 if (casting) return
                 buffering = state == Player.STATE_BUFFERING
                 if (state == Player.STATE_READY) error = null
-                if (state == Player.STATE_ENDED) finished()
+                if (state == Player.STATE_ENDED && !live.on) finished()
             }
 
             override fun onPlayerError(e: PlaybackException) {
@@ -217,6 +225,7 @@ class PlayerController(
         if (active === this) active = null
         Watching.playing = false
         scope.cancel()
+        live.close()
         player.release()
         calls.hangUp()
     }
@@ -329,15 +338,22 @@ class PlayerController(
         notice = if (start > 0) "Resumed at ${fmtMs(start)}" else null
         if (casting) {
             player.stop()
+            live.close()
             if (CastManager.onStreamboxTv) CastManager.loadOnTv(keyOf(item), pid, items, index, start)
             else CastManager.load(keyOf(item), castUrl(item.kind, item.url), item.name, item.subtitle, item.icon, item.kind == "live", start)
             return
         }
-        val media = MediaItem.Builder().setUri(item.url).apply {
-            if (item.url.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
-        }.build()
         player.stop() // the last channel's connection goes before the next one's opens
         calls.hangUp()
+        live.close()
+        if (item.kind == "live") live.play(item.url) else playDirect(item.url, start)
+    }
+
+    /** Straight from the provider: everything but live channels, and live ones in a form that can't be saved. */
+    private fun playDirect(url: String, start: Long = 0) {
+        val media = MediaItem.Builder().setUri(url).apply {
+            if (url.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
+        }.build()
         if (start > 0) player.setMediaItem(media, start) else player.setMediaItem(media)
         player.prepare()
         player.playWhenReady = true
@@ -367,6 +383,15 @@ class PlayerController(
         playCurrent()
     }
 
+    /** Another app is open or the screen is off: hang up a live channel. It starts again at live on return. */
+    fun letGo() {
+        if (!isLive || casting) return
+        live.close()
+        player.stop()
+        showPlaying(false)
+        restartWhenVisible = true
+    }
+
     /** Next/previous channel (or episode). */
     fun step(delta: Int) {
         if (items.size < 2) return
@@ -380,6 +405,8 @@ class PlayerController(
             if (CastManager.active) CastManager.toggle() else playCurrent()
             return
         }
+        if (canShift) { live.toggle(); return }
+        if (isLive && player.playbackState == Player.STATE_IDLE) { playCurrent(); return }
         if (player.isPlaying) { player.pause(); saveProgress() }
         else {
             if (player.playbackState == Player.STATE_IDLE) player.prepare()
@@ -499,13 +526,10 @@ class PlayerController(
 fun playerProblem(e: PlaybackException): String {
         val http = (e.cause as? HttpDataSource.InvalidResponseCodeException)?.responseCode
         return when {
-            http == 401 || http == 403 ->
-                "The provider refused the stream (HTTP $http). Your account may have reached its connection limit, or this channel isn't in your package."
-            http == 404 -> "The provider says this stream doesn't exist (HTTP 404). The channel may be offline."
-            http != null -> "The provider returned HTTP $http."
+            http != null -> httpProblem(http)
             e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
                 e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ->
-                "Couldn't connect to the stream. Check your connection."
+                NO_CONNECTION
             e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
                 e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED ||
                 e.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_MALFORMED ->
@@ -756,6 +780,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
 
                     Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                         if (!c.isLive && dur > 0) SeekRow(c, c.seekTarget ?: pos, dur) { c.seekTo(it); c.poke++ }
+                        if (c.canShift) LiveRow(c.live, pos) { c.poke++ }
 
                         BoxWithConstraints(Modifier.fillMaxWidth().background(Color(0xE6141414)).padding(horizontal = 16.dp, vertical = 10.dp)) {
                         val narrow = maxWidth < 620.dp
@@ -777,11 +802,11 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                             horizontalArrangement = if (narrow) Arrangement.SpaceEvenly else Arrangement.Start) {
                             if (!narrow) titleBlock(Modifier.weight(1f))
                             if (c.isLive && epg.isNotEmpty()) BarButton(Icons.Filled.Schedule, "Programme guide") { showGuide = true }
-                            if (!c.isLive) BarButton(Icons.Filled.Replay10, "Back 10 seconds") { seekBy(-10_000) }
+                            if (!c.isLive || c.canShift) BarButton(Icons.Filled.Replay10, "Back 10 seconds") { if (c.isLive) c.nudge(-10_000) else seekBy(-10_000) }
                             BarButton(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (c.isPlaying) "Pause" else "Play", big = true, modifier = Modifier.focusRequester(playFocus)) {
                                 c.togglePlay(); c.poke++
                             }
-                            if (!c.isLive) BarButton(Icons.Filled.Forward10, "Forward 10 seconds") { seekBy(10_000) }
+                            if (!c.isLive || c.canShift) BarButton(Icons.Filled.Forward10, "Forward 10 seconds") { if (c.isLive) c.nudge(10_000) else seekBy(10_000) }
                             if (!c.casting) BarButton(Icons.Filled.AspectRatio, "Aspect ratio", tint = Pal.Yellow) {
                                 val (mode, label) = when (resize) {
                                     AspectRatioFrameLayout.RESIZE_MODE_FIT -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM to "Zoom"
@@ -856,6 +881,25 @@ private fun CircleButton(icon: ImageVector, desc: String, modifier: Modifier = M
 private fun BarButton(icon: ImageVector, desc: String, big: Boolean = false, tint: Color = Color.White, modifier: Modifier = Modifier, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = modifier.tvRing().size(52.dp)) {
         Icon(icon, desc, tint = tint, modifier = Modifier.size(if (big) 36.dp else 28.dp))
+    }
+}
+
+/** How far back a live channel is, out of what's been saved. [now] only makes it redraw as time passes. */
+@Composable
+fun LiveRow(l: LiveShift, now: Long, onUse: () -> Unit) {
+    var tick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(l) { while (true) { delay(500); tick++ } }
+    val (begin, end, at) = remember(tick, now, l.target) { Triple(l.begin(), l.live(), l.position()) }
+    val behind = remember(tick, now, l.target) { l.behind() }
+    var dragging by remember { mutableStateOf<Float?>(null) }
+    val span = (end - begin).coerceAtLeast(1)
+    val frac = dragging ?: ((at - begin).toFloat() / span).coerceIn(0f, 1f)
+    Row(Modifier.fillMaxWidth().background(Color(0x99000000)).padding(horizontal = 16.dp, vertical = if (Tv.on) 8.dp else 0.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (behind > 0) "-" + fmtMs(behind) else "Live", color = if (behind > 0) Pal.Yellow else Color.White, fontSize = 14.sp, modifier = Modifier.width(58.dp))
+        if (Tv.on) Box(Modifier.weight(1f).padding(horizontal = 12.dp).height(4.dp).clip(CircleShape).background(Color(0x55FFFFFF))) { Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Pal.Red)) }
+        else Slider(value = frac, onValueChange = { dragging = it; onUse() }, onValueChangeFinished = { dragging?.let { l.seek(begin + (it * span).toLong()) }; dragging = null; onUse() },
+            colors = SliderDefaults.colors(thumbColor = Pal.Red, activeTrackColor = Pal.Red, inactiveTrackColor = Color(0x55FFFFFF)), modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
+        TextButton(onClick = { l.goLive(); onUse() }, enabled = behind > 0, modifier = Modifier.tvRing(RoundedCornerShape(50))) { Text("● LIVE", color = if (behind > 0) Color.White else Pal.Red, fontSize = 13.sp) }
     }
 }
 

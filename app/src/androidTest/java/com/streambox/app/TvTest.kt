@@ -323,6 +323,24 @@ class TvTest {
         soon("7", "Third", 6); see("Third is about to start"); until("switched with no answer", 15000) { c.screens[0].channel?.id == "7" }; gone("Third is about"); Thread.sleep(800); assertNotNull("remote has something to be on", focus()); until("plays", 15000) { c.screens.all { it.player?.isPlayingNow() == true } }
         key(BACK); until("left", 6000) { MultiActivity.active == null }; Repo.prefs.liveLayout = "list"
     }
+    @Test fun k_live_rewind() {
+        val FF = KeyEvent.KEYCODE_MEDIA_FAST_FORWARD; val RW = KeyEvent.KEYCODE_MEDIA_REWIND; val PP = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        fun get(path: String) = http("http://10.0.2.2:8765$path").second
+        fun num(f: () -> Long): Long { var r = 0L; main { r = f() }; return r }
+        val fmt = Repo.prefs.liveFormat; Repo.prefs.liveFormat = "ts"; Repo.prefs.liveLayout = "list"; Repo.prefs.setMultiCategory("t1", "1"); get("/allts?on=1")
+        try {
+            home(); open("LIVE TV", "Sports"); ok("Hockey Channel 2"); until("plays") { PlayerController.active?.isPlaying == true }; val c = PlayerController.active!!; Thread.sleep(16000)
+            key(PP); until("⏯ pauses", 4000) { !c.isPlaying }; shot("t95_live_paused"); Thread.sleep(3000); key(PP); until("⏯ plays", 6000) { c.isPlaying }
+            key(RW); until("⏪ goes back", 6000) { num { c.live.behind() } > 9000 && c.isPlaying }; shot("t96_live_back"); val b = num { c.live.behind() }; key(FF); until("⏩ goes on", 6000) { num { c.live.behind() } < b - 6000 && c.isPlaying }; assertEquals("same channel", "2", c.current?.id)
+            key(FF, 4, 150); until("back to live", 6000) { num { c.live.behind() } == 0L && c.isPlaying }; Thread.sleep(9000); key(BACK); until("left", 6000) { PlayerController.active == null }; Thread.sleep(800)
+            // In the lists ⏪ still adds to multiscreen
+            Repo.prefs.saveMulti("t1", MultiSetup()); go("Hockey Channel 3"); key(RW); until("added", 4000) { Repo.prefs.multi("t1")!!.channels.any { it?.id == "3" } }
+            main { MultiActivity.open(Foreground.top!!, "t1", MultiSetup(listOf("1", "2").map { Preset(it, "Hockey Channel $it") })) }; until("two") { MultiActivity.active?.screens?.all { it.player?.isPlayingNow() == true } == true }; val m = MultiActivity.active!!; Thread.sleep(8000); until("remote is on a picture") { focus() != null }
+            key(OK, 2, 40); until("full size", 4000) { m.fullAt >= 0 }; Thread.sleep(6000); val s = m.screens[m.fullAt]; key(PP); until("⏯ pauses the full-size one", 4000) { !s.playing }; shot("t97_multi_paused"); key(PP); until("plays", 4000) { s.playing }
+            key(RW); until("⏪ goes back there too", 6000) { num { s.live!!.behind() } > 5000 }; assertTrue(m.fullAt >= 0); assertNull(d.findObject(By.textContains("Choosing for place"))); shot("t98_multi_back")
+            key(BACK); until("all pictures", 4000) { m.fullAt < 0 }; Thread.sleep(700); key(RW); see("Choosing for place"); shot("t99_guide_again"); key(BACK); gone("Choosing for place"); key(BACK); until("closed", 6000) { MultiActivity.active == null }
+        } finally { Repo.prefs.liveFormat = fmt; get("/allts") }
+    }
     @Test fun k_small_window() {
         Repo.prefs.miniPlayer = true; Repo.prefs.liveLayout = "list"; Repo.prefs.setMultiCategory("t1", "1")
         try {

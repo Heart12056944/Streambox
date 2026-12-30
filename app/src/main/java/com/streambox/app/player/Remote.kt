@@ -13,7 +13,7 @@ fun skipFor(repeats: Int): Long = when {
 /**
  * What a TV remote does while something plays.
  *  - Nothing on screen (or just the channel banner): OK shows the controls, up/down changes channel,
- *    left/right skips through a movie, Back leaves.
+ *    left/right skips through a movie, Back leaves. ⏯ ⏪ ⏩ pause and skip, live channels too.
  *  - Controls showing: the arrows move between buttons and Back hides them.
  *  - Presets panel open: the arrows move around it and Back closes it.
  */
@@ -55,8 +55,8 @@ class RemoteKeys(private val c: PlayerController, private val kill: () -> Unit, 
             KeyEvent.KEYCODE_MEDIA_PLAY -> { if (!c.isPlaying) c.togglePlay(); c.show(); return true }
             KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (c.isPlaying) c.togglePlay(); c.show(); return true }
             KeyEvent.KEYCODE_MEDIA_STOP -> { kill(); return true }
-            KeyEvent.KEYCODE_MEDIA_REWIND -> { if (c.isLive) c.show() else c.nudge(-10_000); return true }
-            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (c.isLive) c.show() else c.nudge(10_000); return true }
+            KeyEvent.KEYCODE_MEDIA_REWIND -> { c.nudge(-10_000); return true }
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { c.nudge(10_000); return true }
             KeyEvent.KEYCODE_MEDIA_NEXT -> { c.step(1); return true }
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { c.step(-1); return true }
             KeyEvent.KEYCODE_MENU -> {

@@ -293,6 +293,31 @@ class SmokeTest {
         } finally { main { Mini.stop() }; Repo.prefs.miniPlayer = false; Repo.prefs.liveFormat = fmt; get("/allts") }
     }
 
+    @Test fun k_live_rewind() {
+        fun get(path: String) = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url("http://10.0.2.2:8765$path").build()).execute().use { it.body!!.string() }
+        fun conns() = get("/conns").trim('[', ']').split(",").map { it.trim().toInt() }
+        fun <R> main(f: () -> R): R { var r: R? = null; inst.runOnMainSync { r = f() }; @Suppress("UNCHECKED_CAST") return r as R }
+        val fmt = Repo.prefs.liveFormat; Repo.prefs.liveFormat = "ts"; Repo.prefs.liveLayout = "list"; get("/allts?on=1")
+        try {
+            until("nothing open") { conns()[0] == 0 }; get("/connsreset"); home(); tap("LIVE TV"); tap("Sports"); tap("Hockey Channel 2"); until("plays") { PlayerController.active?.isPlaying == true }; val c = PlayerController.active!!; val began = System.currentTimeMillis()
+            assertTrue(c.canShift); Thread.sleep(15000); assertEquals("live to begin with", 0L, main { c.live.behind() }); val old = main { c.live.live() }
+            press("Pause"); until("paused") { !c.isPlaying }; val p0 = main { c.live.position() }; shot("80_live_paused"); Thread.sleep(6000)
+            assertEquals("still where it was", p0, main { c.live.position() }); assertTrue("goes on saving", main { c.live.live() } > old + 5000); assertEquals("pausing takes no other connection", listOf(1, 1), conns()); assertTrue("its connection is in use", com.streambox.app.data.Watching.playing)
+            press("Play"); until("plays on") { c.isPlaying }; Thread.sleep(1500); val p1 = main { c.live.position() }; assertTrue("from the same place: $p0 $p1", p1 in p0..p0 + 4000); assertTrue("behind live ${main { c.live.behind() }}", main { c.live.behind() } > 5000)
+            press("Back 10 seconds"); until("ten back", 6000) { main { c.live.behind() } > 13_000 && c.isPlaying }; shot("81_live_behind"); press("Forward 10 seconds"); until("ten on", 6000) { main { c.live.behind() } in 3_500..12_500 && c.isPlaying }
+            repeat(6) { if (d.findObject(By.text("● LIVE")) == null) { d.click(d.displayWidth / 2, d.displayHeight / 3); Thread.sleep(500) } }; tapExact("● LIVE"); until("live again", 8000) { main { c.live.behind() } == 0L && c.isPlaying }; assertEquals(listOf(1, 1), conns())
+            // The pretend channel's clock starts over after 48 seconds, as real ones do now and then
+            Thread.sleep((62_000 - (System.currentTimeMillis() - began)).coerceAtLeast(0)); until("plays past a jump in the clock", 10000) { c.isPlaying }; Thread.sleep(3000); assertTrue(c.isPlaying); assertNull(c.error); assertEquals(listOf(1, 1), conns())
+            main { repeat(5) { c.nudge(-10_000) } }; until("back past the jump", 8000) { main { c.live.behind() } > 35_000 && c.isPlaying }; Thread.sleep(1000); assertTrue(c.isPlaying); shot("82_far_back")
+            d.pressBack(); until("closed", 8000) { conns()[0] == 0 }; Thread.sleep(1500); val left = File(ctx.cacheDir, "live").listFiles().orEmpty(); assertTrue("cleans up: ${left.size}", left.isEmpty())
+            // One picture of several, at full size
+            main { MultiActivity.open(Foreground.top!!, "t1", MultiSetup(listOf(Preset("1", "Hockey Channel 1"), Preset("2", "Hockey Channel 2")))) }
+            until("two") { MultiActivity.active?.screens?.let { l -> main { l.count { it.player?.isPlaying == true } } == 2 } == true }; val m = MultiActivity.active!!; Thread.sleep(12000); main { m.fill(0) }; Thread.sleep(700); shot("83_multi_full")
+            desc("Pause", 3000)!!.click(); until("paused", 4000) { !m.screens[0].playing }; assertTrue("the other goes on", main { m.screens[1].player!!.isPlaying }); Thread.sleep(3000); desc("Back 10 seconds")!!.click(); Thread.sleep(1500); desc("Play")!!.click()
+            until("behind, and playing", 8000) { main { m.screens[0].player!!.isPlaying && m.screens[0].live!!.behind() > 9000 } }; assertEquals(2, conns()[0]); d.pressBack(); until("all pictures", 4000) { m.fullAt < 0 }; assertTrue(main { m.screens[0].live!!.behind() } > 9000); d.pressBack(); until("closed", 8000) { conns()[0] == 0 }
+        } finally { Repo.prefs.liveFormat = fmt; get("/allts") }
+    }
+
     @Test fun l_play_on_tv() {
         val asks = java.util.Collections.synchronizedList(ArrayList<PlayAsk>()); val did = java.util.Collections.synchronizedList(ArrayList<String>())
         var st = LinkStatus(); val js = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }

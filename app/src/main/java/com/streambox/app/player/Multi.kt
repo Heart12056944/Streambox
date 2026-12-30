@@ -28,7 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -122,7 +126,11 @@ class Screen(val key: Int, channel: Preset?) {
     var player by mutableStateOf<ExoPlayer?>(null)
     var error by mutableStateOf<String?>(null)
     var buffering by mutableStateOf(false)
+    /** Not paused. */
+    var playing by mutableStateOf(true)
     val calls = StreamCalls(Repo.http)
+    /** For pausing and rewinding it at full size. */
+    var live by mutableStateOf<LiveShift?>(null)
     /** What takes this place over later, soonest first. */
     var queue by mutableStateOf<List<NextShow>>(emptyList())
     val next get() = queue.minByOrNull { it.at }
@@ -234,6 +242,8 @@ class MultiController(ctx: Context, val pid: String, setup: MultiSetup) {
     }
 
     private fun close(s: Screen) {
+        s.live?.close()
+        s.live = null
         s.player?.release()
         s.calls.hangUp()
         s.player = null
@@ -255,6 +265,7 @@ class MultiController(ctx: Context, val pid: String, setup: MultiSetup) {
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) { s.buffering = state == Player.STATE_BUFFERING; if (state == Player.STATE_READY) s.error = null }
             override fun onIsPlayingChanged(on: Boolean) = updateWatching()
+            override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) { s.playing = on }
             override fun onPlayerError(e: PlaybackException) {
                 if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) { p.seekToDefaultPosition(); p.prepare(); return }
                 s.buffering = false
@@ -262,12 +273,15 @@ class MultiController(ctx: Context, val pid: String, setup: MultiSetup) {
             }
         })
         val url = client.liveUrl(ch.id, Repo.prefs.liveFormat)
-        p.setMediaItem(MediaItem.Builder().setUri(url).apply { if (url.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }.build())
         s.player = p
         s.buffering = true
+        s.playing = true
         applySound()
-        p.prepare()
-        p.playWhenReady = true
+        s.live = LiveShift(p, onFail = { code -> s.buffering = false; s.error = code?.let { httpProblem(it) } ?: NO_CONNECTION; updateWatching() }, onDirect = { u ->
+            p.setMediaItem(MediaItem.Builder().setUri(u).apply { if (u.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }.build())
+            p.prepare()
+            p.playWhenReady = true
+        }).also { it.play(url, disk = !Tv.on || full == s.key, share = MAX_SCREENS) } // four channels at once would wear out a stick's storage
     }
 
     /** Silent pictures don't load any sound, which is easier on the device than turning them down. */
@@ -281,11 +295,12 @@ class MultiController(ctx: Context, val pid: String, setup: MultiSetup) {
     fun fill(i: Int?) {
         full = i?.let { screens.getOrNull(it)?.takeIf { s -> s.channel != null }?.key }
         if (full != null) hear(i!!)
+        if (Tv.on) screens.forEach { it.live?.toDisk(it.key == full) } // from here on there's more to rewind to
     }
 
     private var mine = false // so closing doesn't speak for whatever started playing after this
     private fun updateWatching() {
-        val on = screens.any { it.player?.isPlaying == true }
+        val on = screens.any { it.player?.isPlaying == true || it.live?.on == true }
         if (on || mine) Watching.playing = on
         mine = on
     }
@@ -425,11 +440,25 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onKill: () -> 
             val r = if (full < 0) places[i] else if (i == full) Place(0f, 0f, maxWidth.value, maxHeight.value) else places[i].let { Place(it.x + maxWidth.value * 2, it.y, it.w, it.h) }
             key(s.key) {
                 Tile(
-                    s, heard = i == c.sound, names = names || guide, chosen = guide && i == at || swap == s.key, full = i == full,
+                    s, heard = i == c.sound, names = (names || guide) && !(i == full && s.live?.on == true), chosen = guide && i == at || swap == s.key, full = i == full,
                     modifier = Modifier.offset(r.x.dp, r.y.dp).size(r.w.dp, r.h.dp)
                         .focusProperties { canFocus = full < 0 || i == full }
                         .then(if (i == at) Modifier.focusRequester(back) else Modifier)
-                        .tvFocus(mem, "${s.key}", first = i == c.sound).multiKeys { fill(null); target = i; guide = true }
+                        .tvFocus(mem, "${s.key}", first = i == c.sound)
+                        .onPreviewKeyEvent { e -> // at full size the remote's buttons are for the channel; otherwise ⏩ and ⏪ open the guide
+                            val k = e.nativeKeyEvent; val l = s.live
+                            val ours = Tv.on && i == full && l?.on == true && k.keyCode in setOf(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, android.view.KeyEvent.KEYCODE_MEDIA_REWIND, android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD)
+                            if (ours && k.action == android.view.KeyEvent.ACTION_DOWN) {
+                                when (k.keyCode) {
+                                    android.view.KeyEvent.KEYCODE_MEDIA_REWIND -> l!!.nudge(-skipFor(k.repeatCount))
+                                    android.view.KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> l!!.nudge(skipFor(k.repeatCount))
+                                    else -> if (k.repeatCount == 0) l!!.toggle()
+                                }
+                                poke++
+                            }
+                            ours
+                        }
+                        .multiKeys { fill(null); target = i; guide = true }
                         // Always here, whatever it does: adding or taking away a modifier would lose the remote's place
                         .onPreviewKeyEvent { e ->
                             val lowest = Tv.on && !guide && full < 0 && swap == null && r.y + r.h >= maxHeight.value - 1f // nothing further down but the guide
@@ -479,6 +508,18 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onKill: () -> 
             StopPill(onKill)
         }
         if (swap != null) Text("Choose the picture to swap it with", color = Color.White, fontSize = 16.sp, modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(10.dp)).background(Color(0xE61E1E1E)).padding(horizontal = 18.dp, vertical = 10.dp))
+        // A full-size channel can be paused and rewound
+        val shown = c.screens.getOrNull(full)
+        val shift = shown?.live?.takeIf { it.on }
+        if (shift != null && (names || !shown.playing || shift.target != null)) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+            Text(shown.channel?.name.orEmpty(), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.fillMaxWidth().background(Color(0x99000000)).padding(start = 16.dp, top = 8.dp))
+            LiveRow(shift, now) { poke++ }
+            if (!Tv.on) Row(Modifier.fillMaxWidth().background(Color(0x99000000)), horizontalArrangement = Arrangement.Center) {
+                IconButton(onClick = { shift.nudge(-10_000); poke++ }) { Icon(Icons.Filled.Replay10, "Back 10 seconds", tint = Color.White) }
+                IconButton(onClick = { shift.toggle(); poke++ }) { Icon(if (shown.playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (shown.playing) "Pause" else "Play", tint = Color.White) }
+                IconButton(onClick = { shift.nudge(10_000); poke++ }) { Icon(Icons.Filled.Forward10, "Forward 10 seconds", tint = Color.White) }
+            }
+        }
         if (guide) MultiGuide(c, at, short, Modifier.offset(y = top).size(maxWidth, maxHeight - top)) { guide = false }
         val max = limit
         if (max != null && showing > max) {
@@ -563,6 +604,7 @@ private fun Tile(s: Screen, heard: Boolean, names: Boolean, chosen: Boolean, ful
                     isFocusable = false
                     descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
                     setShutterBackgroundColor(android.graphics.Color.BLACK)
+                    setKeepContentOnPlayerReset(true)
                 }
             },
             update = { it.player = p },
