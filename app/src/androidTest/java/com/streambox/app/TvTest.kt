@@ -306,11 +306,11 @@ class TvTest {
         key(UP, 1, 700); key(RW, 1, 800); until("oldest replaced", 6000) { c.screens.map { it.channel?.id } == listOf("4", "6", "3", "5") }
         key(BACK); gone("Choosing for place"); Thread.sleep(800); assertNotNull("remote has something to be on", focus()); shot("t77_closed"); assertNotNull(MultiActivity.active)
         // The queue, with nothing but the remote
-        fun queued(): Int { var n = 0; main { n = c.screens.sumOf { it.queue.count { q -> "Junior" in q.title } } }; return n }
+        fun queued(): Int { var n = 0; main { n = c.screens.sumOf { it.queue.count { q -> "Junior" in q.title } } }; return n }; val had = queued() // the pretend listings rotate, so another place may hold one already
         key(KeyEvent.KEYCODE_MENU); see("Watch full screen"); ok("Queue"); if (d.wait(Until.findObject(By.textContains("Queue for place")), 2000) != null) ok("Add a program")
         see("Queue a program"); Thread.sleep(900); go("Search programs"); type("world juniors"); see("World Junior"); shot("t78_queue_search"); key(BACK, 1, 800)
-        if (d.findObject(By.text("Queue a program")) == null) fail2<Unit>("Back closed the search"); go("Hockey Channel"); key(OK); until("queued with the remote", 6000) { queued() == 1 }
-        see("Queue for place"); shot("t79_queue"); ok("World Junior"); until("taken off", 5000) { queued() == 0 }; go("Close"); key(OK); Thread.sleep(800); assertNotNull(focus())
+        if (d.findObject(By.text("Queue a program")) == null) fail2<Unit>("Back closed the search"); go("Hockey Channel"); key(OK); until("queued with the remote", 6000) { queued() == had + 1 }
+        see("Queue for place"); shot("t79_queue"); ok("World Junior"); until("taken off", 5000) { queued() == had }; go("Close"); key(OK); Thread.sleep(800); assertNotNull(focus())
         // It asks before switching: keep, switch now, and no answer
         fun soon(id: String, t: String, secs: Long) = main { c.put(0, Preset(id, "Hockey Channel $id"), NextShow(Preset(id, "Hockey Channel $id"), t, nowSec() + secs, nowSec() + 3000)) }
         assertEquals("4", c.screens[0].channel!!.id); soon("7", "Overtime", 15); see("Overtime is about to start"); expectFocus("Keep watching"); shot("t80_ask"); key(OK); gone("Overtime is about"); Thread.sleep(14000)
