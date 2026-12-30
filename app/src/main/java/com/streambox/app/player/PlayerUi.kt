@@ -899,7 +899,7 @@ fun LiveRow(l: LiveShift, now: Long, onUse: () -> Unit) {
         if (Tv.on) Box(Modifier.weight(1f).padding(horizontal = 12.dp).height(4.dp).clip(CircleShape).background(Color(0x55FFFFFF))) { Box(Modifier.fillMaxWidth(frac).fillMaxHeight().background(Pal.Red)) }
         else Slider(value = frac, onValueChange = { dragging = it; onUse() }, onValueChangeFinished = { dragging?.let { l.seek(begin + (it * span).toLong()) }; dragging = null; onUse() },
             colors = SliderDefaults.colors(thumbColor = Pal.Red, activeTrackColor = Pal.Red, inactiveTrackColor = Color(0x55FFFFFF)), modifier = Modifier.weight(1f).padding(horizontal = 12.dp))
-        TextButton(onClick = { l.goLive(); onUse() }, enabled = behind > 0, modifier = Modifier.tvRing(RoundedCornerShape(50))) { Text("● LIVE", color = if (behind > 0) Color.White else Pal.Red, fontSize = 13.sp) }
+        TextButton(onClick = { if (behind > 0) l.goLive(); onUse() }, modifier = Modifier.tvRing(RoundedCornerShape(50))) { Text("● LIVE", color = if (behind > 0) Color.White else Pal.Red, fontSize = 13.sp) }
     }
 }
 

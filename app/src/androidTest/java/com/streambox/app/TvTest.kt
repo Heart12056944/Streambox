@@ -160,7 +160,7 @@ class TvTest {
         assertTrue("still in the player", CastManager.listener === c)
         ok("Add to favourites"); until("favourite", 4000) { "2" in Repo.prefs.favorites("t1", "live") }; key(OK)
         ok("Sleep timer"); see("30 minutes"); shot("t17_sleep"); Thread.sleep(9000); assertTrue("controls wait for the pop-up", c.inControls); ok("30 minutes"); assertNotNull(c.sleepAt); main { c.cancelSleep() }
-        ok("Subtitles and audio"); see("Subtitles & audio"); shot("t18_tracks"); key(BACK); gone("Subtitles & audio")
+        go("● LIVE"); Thread.sleep(6000); assertTrue("the remote stays on the live button", on("● LIVE")); ok("Subtitles and audio"); see("Subtitles & audio"); shot("t18_tracks"); key(BACK); gone("Subtitles & audio")
         key(BACK); until("controls hidden", 3000) { !c.overlay }; assertTrue(CastManager.listener === c)
         key(KeyEvent.KEYCODE_MENU); see("Presets"); Thread.sleep(500); shot("t19_presets"); key(OK); see("Preset 1"); ok("Set to Hockey Channel 2")
         until("preset saved", 4000) { Repo.prefs.presets("t1")[0]?.id == "2" }

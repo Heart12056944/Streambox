@@ -44,6 +44,14 @@ Programs that haven't started are queued: the place switches to each one when it
 
 Inside multiscreen, the guide opens under the pictures and changes the one you're on.
 
+## Pausing and rewinding live channels
+
+Live channels can be paused, rewound and fast-forwarded, as far back as when you opened the channel (within the space there is). The app saves the channel to temporary storage as it plays, over the one connection it already has, and deletes it when you leave.
+
+- **Remote, at full screen:** play/pause, rewind and fast-forward. In multiscreen that goes for a picture you've made full size.
+- **Remote, in lists and guides:** the same buttons keep their other jobs (favourites, adding to multiscreen).
+- **PC:** Space, Left and Right, or the buttons.
+
 ## Small window
 
 Going back from a channel or multiscreen leaves it playing in a small window: over the lists on a phone (drag it anywhere), beside them on a TV (press Right), and as a window of its own on a PC. It has Full screen, Swap (multiscreen) and Stop buttons. Stop ends playback and closes every connection to the provider. Settings can turn the small window off.

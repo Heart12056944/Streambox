@@ -418,7 +418,7 @@ class Screen(QWidget):
         self.show_video()
         self.note.hide()
         self.note.installEventFilter(self)
-        self.link, self.at, self.was, self.lag, self.want = "", 0, None, None, None
+        self.link, self.at, self.was, self.lag, self.want, self.moved = "", 0, None, None, None, False
         self.jump = QTimer(self, singleShot=True, interval=350)
         self.jump.timeout.connect(lambda: self.want is not None and self.go_to(self.want))
         self.watch = QTimer(self, interval=1000)
@@ -470,7 +470,7 @@ class Screen(QWidget):
             self.key, src = None, QUrl.fromLocalFile(self.item["url"])
         else:
             self.key, u = self.app.relay.add(self.item["url"], live)
-            self.link, self.at, self.was, self.lag = u, 0, None, None
+            self.link, self.at, self.was, self.lag, self.moved = u, 0, None, None, False
             src = QUrl(u)
         self.say("Loading…")
         self.player.setSource(src)
@@ -499,6 +499,10 @@ class Screen(QWidget):
     def behind(self):
         """How far behind live, or 0 when it's near enough to call it live."""
         self.follow()
+        if not self.moved:      # never paused or taken back: live, whatever the network does
+            if self.lag and self.saved:
+                self.lag = min(20_000, max(self.lag, self.saved.clock - self.at))   # channels in pieces come in bursts
+            return 0
         d = self.newest() - (self.at if self.want is None else self.want)
         return d if d >= 4000 else 0
 
@@ -507,6 +511,8 @@ class Screen(QWidget):
         if not v:
             return
         self.want = None
+        self.behind()
+        self.moved = t < self.newest() - 500
         t0, at, _ = v.mark(min(max(t, v.begin), self.newest()))
         paused = self.player.playbackState() == QMediaPlayer.PausedState
         self.at, self.was = t0, None
@@ -516,13 +522,16 @@ class Screen(QWidget):
     def nudge(self, ms):
         """Several presses in a row add up, and are applied together."""
         if self.saved:
-            self.follow()
+            self.behind()
+            self.moved = True
             self.want = min(max((self.at if self.want is None else self.want) + ms, self.saved.begin), self.newest())
             self.jump.start()
 
     def toggle_live(self):
         self.follow()
         if self.player.playbackState() == QMediaPlayer.PlayingState:
+            self.behind()
+            self.moved = True
             self.player.pause()
         elif not self.saved:
             self.open(self.item)
@@ -837,8 +846,9 @@ class MultiPage(QWidget):
             b.addWidget(w)
         self.guide_b = button("Guide", self.toggle_guide)
         b.addWidget(self.guide_b)
-        b.addWidget(button("⇄ Swap", self.swap_next))
-        b.addWidget(button("Choose channels", lambda: app.pick_multi()))
+        self.many = [button("⇄ Swap", self.swap_next), button("Choose channels", lambda: app.pick_multi())]
+        for w in self.many:
+            b.addWidget(w)
         b.addWidget(button("Full screen", app.toggle_full))
         b.addWidget(button("Close", app.leave_player))
         b.addWidget(button("■ Stop", app.close_player, "red"))
@@ -951,6 +961,8 @@ class MultiPage(QWidget):
         """Pause and skip buttons, while one picture is at full size."""
         for w in self.shift:
             w.setVisible(bool(self.big))
+        for w in self.many:
+            w.setVisible(not self.big)
         if self.big:
             back = self.big.behind()
             self.shift[1].setText("Pause" if self.big.player.playbackState() == QMediaPlayer.PlayingState else "Play")

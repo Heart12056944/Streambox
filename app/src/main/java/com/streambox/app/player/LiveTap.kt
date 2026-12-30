@@ -300,6 +300,8 @@ class LiveShift(private val player: ExoPlayer, private val onFail: (code: Int?) 
     private var from = Mark(0, 0, true)
     /** How far behind the provider's newest the picture normally runs, which counts as live. */
     private var lag = 0L
+    /** You've paused or gone back since it was last live. Until then it's live, whatever the network does. */
+    private var moved = false
 
     val on get() = tap != null
     /** Where the remote is skipping to; applied once you stop pressing. */
@@ -322,6 +324,7 @@ class LiveShift(private val player: ExoPlayer, private val onFail: (code: Int?) 
     fun play(url: String, disk: Boolean = true, share: Int = 1) {
         close()
         lag = 0
+        moved = false
         var t: LiveTap? = null
         t = LiveTap(Repo.http, url, LiveTap.folder(), LiveTap.room() / share, disk) { code, unsupported ->
             main.post { if (t === tap) { if (unsupported) { close(); onDirect(url) } else { player.stop(); close(); onFail(code) } } }
@@ -356,10 +359,19 @@ class LiveShift(private val player: ExoPlayer, private val onFail: (code: Int?) 
     fun begin() = tap?.begin ?: 0L
     fun live() = ((tap?.clock ?: 0L) - lag).coerceAtLeast(begin())
     /** How far behind live, or 0 when it's close enough to call it live. */
-    fun behind(): Long = (live() - position()).let { if (it < 4_000) 0 else it }
+    fun behind(): Long {
+        val t = tap ?: return 0
+        if (!moved) {
+            if (lag > 0) lag = maxOf(lag, t.clock - at()).coerceAtMost(20_000) // channels in pieces come in bursts
+            return 0
+        }
+        return (live() - position()).let { if (it < 4_000) 0 else it }
+    }
 
     fun seek(time: Long) {
         val t = tap ?: return
+        behind() // settles what counts as live before leaving it
+        moved = time < live() - 500
         open(t.mark(time.coerceIn(t.begin, live().coerceAtLeast(t.begin))))
     }
 
@@ -368,6 +380,8 @@ class LiveShift(private val player: ExoPlayer, private val onFail: (code: Int?) 
     /** Skips by [ms]. Several presses in a row add up, and are applied together. */
     fun nudge(ms: Long) {
         if (tap == null) return
+        behind()
+        moved = true
         val to = (position() + ms).coerceIn(begin(), live().coerceAtLeast(begin()))
         target = to
         main.removeCallbacksAndMessages(null)
@@ -376,7 +390,7 @@ class LiveShift(private val player: ExoPlayer, private val onFail: (code: Int?) 
 
     /** Pausing keeps saving the channel, so carrying on picks up where you left it. */
     fun toggle() {
-        if (player.playWhenReady) player.pause() else {
+        if (player.playWhenReady) { behind(); moved = true; player.pause() } else {
             if (at() < begin()) seek(begin()) // it was paused for longer than is kept
             player.play()
         }
