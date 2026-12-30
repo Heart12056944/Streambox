@@ -122,6 +122,7 @@ class Screen(val key: Int, channel: Preset?) {
     var player by mutableStateOf<ExoPlayer?>(null)
     var error by mutableStateOf<String?>(null)
     var buffering by mutableStateOf(false)
+    val calls = StreamCalls(Repo.http)
     /** What takes this place over later, soonest first. */
     var queue by mutableStateOf<List<NextShow>>(emptyList())
     val next get() = queue.minByOrNull { it.at }
@@ -234,6 +235,7 @@ class MultiController(ctx: Context, val pid: String, setup: MultiSetup) {
 
     private fun close(s: Screen) {
         s.player?.release()
+        s.calls.hangUp()
         s.player = null
         s.error = null
         s.buffering = false
@@ -248,7 +250,7 @@ class MultiController(ctx: Context, val pid: String, setup: MultiSetup) {
         val load = DefaultLoadControl.Builder().setBufferDurationsMs(8_000, 20_000, 1_200, 2_500)
             .setTargetBufferBytes(16 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false).build()
         val p = ExoPlayer.Builder(app, DefaultRenderersFactory(app).setEnableDecoderFallback(true))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(Repo.http).setUserAgent(USER_AGENT)))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(s.calls).setUserAgent(USER_AGENT)))
             .setLoadControl(load).build()
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) { s.buffering = state == Player.STATE_BUFFERING; if (state == Player.STATE_READY) s.error = null }

@@ -396,14 +396,11 @@ class Screen(QWidget):
     def __init__(self, app):
         super().__init__()
         self.app, self.key, self.item, self.error = app, None, None, ""
-        self.video = QVideoWidget(self)
-        self.video.setStyleSheet("background: #000")
         self.note = QLabel("", self)
         self.note.setAlignment(Qt.AlignCenter)
         self.note.setWordWrap(True)
         self.note.setStyleSheet("background: #000; color: #bbb; padding: 14px")
         self.player, self.sound = QMediaPlayer(self), QAudioOutput(self)
-        self.player.setVideoOutput(self.video)
         self.player.setAudioOutput(self.sound)
         self.player.mediaStatusChanged.connect(self._status)
         self.player.errorOccurred.connect(lambda e, t: self._trouble(t))
@@ -412,16 +409,31 @@ class Screen(QWidget):
         lay.setContentsMargins(1, 1, 1, 1)
         lay.setSpacing(0)
         lay.addWidget(self.note)
-        lay.addWidget(self.video, 1)
+        self.video = None
+        self.show_video()
         self.note.hide()
-        for w in (self.video, self.note):
-            w.installEventFilter(self)
-        # QVideoWidget draws in a child window of its own, which gets the mouse instead
-        for c in self.video.findChildren(QWidget):
-            c.installEventFilter(self)
+        self.note.installEventFilter(self)
         self.watch = QTimer(self, interval=1000)
         self.watch.timeout.connect(self._check)
         self.tries = 0
+
+    def show_video(self):
+        self.video = QVideoWidget(self)
+        self.video.setStyleSheet("background: #000")
+        self.layout().addWidget(self.video, 1)
+        self.video.installEventFilter(self)
+        # QVideoWidget draws in a child window of its own, which gets the mouse instead
+        for c in self.video.findChildren(QWidget):
+            c.installEventFilter(self)
+        self.player.setVideoOutput(self.video)
+
+    def drop_video(self):
+        """Before moving to another window, which a surface that's being drawn on doesn't survive. The stream carries on."""
+        self.player.setVideoOutput(None)
+        self.layout().removeWidget(self.video)
+        self.video.hide()
+        self.video.deleteLater()
+        self.video = None
 
     def eventFilter(self, o, e):
         if e.type() == QEvent.MouseButtonPress:
@@ -1023,6 +1035,10 @@ class Small(QWidget):
     def parts(page):
         return [page.area, page.ask] if isinstance(page, MultiPage) else [page.screen]
 
+    @staticmethod
+    def screens(page):
+        return page.screens if isinstance(page, MultiPage) else [page.screen]
+
     def take(self, page):
         """The pictures move over still playing."""
         if isinstance(page, MultiPage):
@@ -1030,10 +1046,7 @@ class Small(QWidget):
                 page.toggle_guide()
             page.fill(None)
         self.page = page
-        for k, w in enumerate(self.parts(page)):
-            hidden = w.isHidden()
-            self.lay.insertWidget(k, w, 1 - k)
-            w.setVisible(not hidden)
+        self.move_to(self.lay, page)
         self.swap.setVisible(isinstance(page, MultiPage))
         self.title()
         if self.app.store.get("small_x") is None:
@@ -1042,6 +1055,16 @@ class Small(QWidget):
         else:
             self.move(self.app.store.get("small_x"), self.app.store.get("small_y"))
         self.show()
+
+    def move_to(self, lay, page):
+        for x in self.screens(page):
+            x.drop_video()
+        for k, w in enumerate(self.parts(page)):
+            hidden = w.isHidden()
+            lay.insertWidget(k, w, 1 - k)
+            w.setVisible(not hidden)
+        for x in self.screens(page):
+            x.show_video()
 
     def title(self):
         if isinstance(self.page, MultiPage):
@@ -1056,10 +1079,7 @@ class Small(QWidget):
         """Returns the pictures to their page in the main window."""
         page, self.page = self.page, None
         if page:
-            for k, w in enumerate(self.parts(page)):
-                hidden = w.isHidden()
-                page.layout().insertWidget(k, w, 1 - k)
-                w.setVisible(not hidden)
+            self.move_to(page.layout(), page)
             if self.isVisible():
                 for k, v in (("small_x", self.x()), ("small_y", self.y()), ("small_w", self.width()), ("small_h", self.height())):
                     self.app.store.set(k, v)
@@ -1394,7 +1414,7 @@ class App(QMainWindow):
     def leave_player(self):
         """Back to the lists. What's playing goes on in the small window, unless that's turned off."""
         page = self.pages.currentWidget()
-        busy = bool(self.multi.places) if page is self.multi else bool(page is self.player and self.player.item and not self.player.screen.error)
+        busy = bool(self.multi.places) if page is self.multi else bool(page is self.player and self.player.item and not self.player.screen.error.startswith("Can't play"))
         if page not in (self.player, self.multi) or not busy or not self.store.get("small", True):
             return None if self.small.page else self.close_player()
         if self.isFullScreen():

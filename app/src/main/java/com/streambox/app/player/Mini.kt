@@ -119,6 +119,17 @@ object Mini {
     }
 }
 
+/**
+ * A player's own connections, so they can be hung up the moment it's done with them. The player closes them
+ * itself, but only a little later, and a provider would count the old channel and the new one at once.
+ */
+class StreamCalls(private val http: okhttp3.OkHttpClient) : okhttp3.Call.Factory {
+    private val open = ArrayList<okhttp3.Call>()
+    override fun newCall(request: okhttp3.Request): okhttp3.Call =
+        http.newCall(request).also { c -> synchronized(open) { open.removeAll { it.isCanceled() }; if (open.size > 40) open.subList(0, 20).clear(); open += c } }
+    fun hangUp() = synchronized(open) { open.forEach { it.cancel() }; open.clear() }
+}
+
 /** Runs [c]'s queue while it's on screen anywhere, and asks before each switch. Returns the time, once a second. */
 @Composable
 fun rememberQueueClock(c: MultiController): Long {

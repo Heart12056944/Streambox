@@ -69,7 +69,8 @@ class PlayerActivity : ComponentActivity() {
         }
 
         onBackPressedDispatcher.addCallback(this) { leave() }
-        val httpFactory = OkHttpDataSource.Factory(Repo.http).setUserAgent(USER_AGENT)
+        val calls = StreamCalls(Repo.http)
+        val httpFactory = OkHttpDataSource.Factory(calls).setUserAgent(USER_AGENT)
         val dataSource = DefaultDataSource.Factory(applicationContext, httpFactory) // also handles file:// for downloads
         player = going?.player ?: ExoPlayer.Builder(applicationContext)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
@@ -83,7 +84,7 @@ class PlayerActivity : ComponentActivity() {
             .build()
 
         CastManager.init(this)
-        controller = going ?: PlayerController(player, {}, {})
+        controller = going ?: PlayerController(player, calls, {}, {})
         controller.onPlayingChanged = { playbackChanged() }
         controller.onSleep = { finish() }
         if (going == null) controller.loadQueue()
@@ -128,6 +129,8 @@ class PlayerActivity : ComponentActivity() {
     /** Ends it and closes the connection. */
     private fun kill() {
         if (controller.casting) CastManager.disconnect()
+        kept = true // nothing left to look after
+        controller.release()
         finish()
         Mini.hangUp()
     }

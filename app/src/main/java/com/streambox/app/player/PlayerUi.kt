@@ -107,6 +107,7 @@ import java.util.Locale
 @OptIn(UnstableApi::class)
 class PlayerController(
     val player: ExoPlayer,
+    private val calls: StreamCalls,
     var onPlayingChanged: () -> Unit,
     var onSleep: () -> Unit,
 ) : CastManager.Listener {
@@ -217,6 +218,7 @@ class PlayerController(
         Watching.playing = false
         scope.cancel()
         player.release()
+        calls.hangUp()
     }
 
     companion object {
@@ -334,6 +336,8 @@ class PlayerController(
         val media = MediaItem.Builder().setUri(item.url).apply {
             if (item.url.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
         }.build()
+        player.stop() // the last channel's connection goes before the next one's opens
+        calls.hangUp()
         if (start > 0) player.setMediaItem(media, start) else player.setMediaItem(media)
         player.prepare()
         player.playWhenReady = true
