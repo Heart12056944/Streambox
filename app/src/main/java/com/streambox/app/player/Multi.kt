@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.annotation.OptIn
@@ -27,6 +28,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.PowerSettingsNew
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,6 +38,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.nativeKeyEvent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -126,7 +131,8 @@ class Screen(val key: Int, channel: Preset?) {
 }
 
 @OptIn(UnstableApi::class)
-class MultiController(private val ctx: Context, val pid: String, setup: MultiSetup) {
+class MultiController(ctx: Context, val pid: String, setup: MultiSetup) {
+    private val app = ctx.applicationContext
     private var nextKey = 0
     var screens by mutableStateOf(setup.channels.ifEmpty { listOf(null, null) }.take(MAX_SCREENS).map { Screen(nextKey++, it) })
         private set
@@ -200,6 +206,19 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
 
     fun retry(i: Int) { close(screens[i]); open(screens[i]) }
     fun hear(i: Int) { sound = i; applySound(); save() }
+    /** Two pictures trade places, each with its queue. The sound stays with the picture you're hearing. */
+    fun swap(a: Int, b: Int) {
+        if (a == b || a !in screens.indices || b !in screens.indices) return
+        val heard = screens[sound]
+        screens = screens.toMutableList().also { it[a] = screens[b]; it[b] = screens[a] }
+        sound = screens.indexOf(heard)
+        applySound()
+        save()
+    }
+
+    /** The picture you're hearing trades places with the next one. */
+    fun swapNext() = swap(sound, (sound + 1) % screens.size)
+
     fun makeBig(i: Int?) { big = i; save() }
 
     fun remove(i: Int) {
@@ -225,11 +244,11 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
     private fun open(s: Screen) {
         val ch = s.channel ?: return
         val client = Repo.client(pid) ?: return
-        if (!running) return
+        if (!running || s.player != null) return
         // Four full-size buffers wouldn't fit in a streaming stick's memory.
         val load = DefaultLoadControl.Builder().setBufferDurationsMs(8_000, 20_000, 1_200, 2_500)
             .setTargetBufferBytes(16 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false).build()
-        val p = ExoPlayer.Builder(ctx, DefaultRenderersFactory(ctx).setEnableDecoderFallback(true))
+        val p = ExoPlayer.Builder(app, DefaultRenderersFactory(app).setEnableDecoderFallback(true))
             .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(Repo.http).setUserAgent(USER_AGENT)))
             .setLoadControl(load).build()
         p.addListener(object : Player.Listener {
@@ -284,10 +303,13 @@ class MultiActivity : ComponentActivity() {
         val asked = intent.getStringExtra("setup")?.takeIf { savedInstanceState == null }?.let { runCatching { Json.decodeFromString<MultiSetup>(it) }.getOrNull() }
         // Opened from a menu, or from one channel: choose what to show first.
         val saved = Repo.prefs.multi(pid)?.due()
-        val choose = if (asked == null) saved?.fresh != true else asked.channels.indices.any { !asked.used(it) }
-        ticked = (asked ?: saved)?.picks().orEmpty()
+        val going = if (asked == null && Mini.multi?.pid == pid) Mini.takeMulti() else null // full size again
+        val choose = going == null && if (asked == null) saved?.fresh != true else asked.channels.indices.any { !asked.used(it) }
+        val on = Mini.single?.takeIf { it.isLive && it.pid == pid }?.current
+        ticked = if (asked == null && on != null) listOf(Pick(Preset(on.id, on.name, on.icon))) else (asked ?: saved)?.picks().orEmpty()
         choosing.value = choose && savedInstanceState == null
-        c = MultiController(this, pid, if (choosing.value) MultiSetup() else asked ?: saved ?: MultiSetup())
+        if (going == null && !choosing.value) Mini.stop() // its connections are needed
+        c = going ?: MultiController(this, pid, if (choosing.value) MultiSetup() else asked ?: saved ?: MultiSetup())
         applyOrientation()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -295,13 +317,14 @@ class MultiActivity : ComponentActivity() {
             hide(WindowInsetsCompat.Type.systemBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+        onBackPressedDispatcher.addCallback(this) { leave() }
         setContent {
             StreamboxTheme {
                 if (choosing.value) MultiPicker(c.pid, c.setup.picks().ifEmpty { ticked }, onCancel = {
                     choosing.value = false
                     if (c.screens.none { it.used }) finish()
-                }) { choosing.value = false; c.show(it) }
-                MultiScreen(c, onChoose = { choosing.value = true }, onFull = { i ->
+                }) { choosing.value = false; Mini.stop(); c.show(it) }
+                MultiScreen(c, onChoose = { choosing.value = true }, onKill = { finish(); Mini.hangUp() }, onFull = { i ->
                     val client = Repo.client(c.pid)
                     val list = c.screens.mapNotNull { it.channel }
                     c.stop() // let go of these first, or the provider may refuse one more
@@ -320,6 +343,15 @@ class MultiActivity : ComponentActivity() {
         }
     }
 
+    private var kept = false // playing on in the small window
+
+    /** Back: leaves the pictures playing in the small window. */
+    private fun leave() {
+        if (isFinishing) return
+        if (keepsPlaying(this) && c.screens.any { it.channel != null }) { kept = true; Mini.put(c) }
+        finish()
+    }
+
     @SuppressLint("SourceLockedOrientationActivity")
     private fun applyOrientation() {
         if (Tv.on) return
@@ -330,9 +362,9 @@ class MultiActivity : ComponentActivity() {
     override fun onConfigurationChanged(newConfig: Configuration) { super.onConfigurationChanged(newConfig); applyOrientation() }
     override fun onStart() { super.onStart(); if (::c.isInitialized) { c.start(); active = c } }
     override fun onDestroy() { super.onDestroy(); if (::c.isInitialized && active === c) active = null }
-    override fun onStop() { super.onStop(); if (::c.isInitialized) c.stop() }
+    override fun onStop() { super.onStop(); if (::c.isInitialized && !kept) c.stop() }
     /** Leaving with Back: let go of the streams now. Android may not get round to onStop for several seconds. */
-    override fun onPause() { super.onPause(); if (isFinishing && ::c.isInitialized) c.stop() }
+    override fun onPause() { super.onPause(); if (isFinishing && !kept && ::c.isInitialized) c.stop() }
 
     companion object {
         /** What's on screen now. */
@@ -351,7 +383,7 @@ private fun MultiSetup.picks(): List<Pick> = channels.indices.mapNotNull { i -> 
 
 @OptIn(UnstableApi::class)
 @Composable
-private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) -> Unit, onSend: () -> Unit) {
+private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onKill: () -> Unit, onFull: (Int) -> Unit, onSend: () -> Unit) {
     var menu by remember { mutableStateOf<Int?>(null) }
     var picking by remember { mutableStateOf<Int?>(null) }
     var queue by remember { mutableStateOf<Int?>(null) }
@@ -361,18 +393,17 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
     var guide by remember { mutableStateOf(false) }
     var target by remember { mutableIntStateOf(c.sound) } // the place the guide changes
     val back = remember { FocusRequester() }
-    var now by remember { mutableLongStateOf(nowSec()) }
-    var hidden by remember { mutableStateOf(emptyList<NextShow>()) } // questions closed without an answer
     val scope = rememberCoroutineScope()
     var second by remember { mutableStateOf<Pair<Int, Job>?>(null) } // the remote: a second OK soon after the first
-    LaunchedEffect(Unit) { while (true) { c.due(); now = nowSec(); delay(1000) } }
-    val asks = c.setup.asks(now).filter { it.second !in hidden }
-    if (asks.isNotEmpty()) SwitchDialog(c, asks, now) { hidden = hidden + asks.map { it.second } }
+    val now = rememberQueueClock(c)
+    var swap by remember { mutableStateOf<Int?>(null) } // the picture waiting to trade places, by its key
+    fun startSwap(i: Int) { if (c.screens.size == 2) c.swap(0, 1) else { c.fill(null); swap = c.screens.getOrNull(i)?.key } }
     LaunchedEffect(guide) { if (!guide && Tv.on) { withFrameNanos { }; runCatching { back.requestFocus() } } }
     LaunchedEffect(poke, c.screens.map { it.channel }) { names = true; delay(5000); names = false }
     val mem = rememberFocusMemory()
     fun fill(i: Int?) { if (i != null) { guide = false; target = i }; c.fill(i); poke++ }
     BackHandler(c.fullAt >= 0) { fill(null) }
+    BackHandler(swap != null) { swap = null }
 
     val limit by produceState<Int?>(null, c.pid) {
         value = runCatching { Repo.client(c.pid)?.account()?.maxConnections?.toIntOrNull() }.getOrNull()?.takeIf { it > 0 }
@@ -393,16 +424,21 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
             val r = if (full < 0) places[i] else if (i == full) Place(0f, 0f, maxWidth.value, maxHeight.value) else places[i].let { Place(it.x + maxWidth.value * 2, it.y, it.w, it.h) }
             key(s.key) {
                 Tile(
-                    s, heard = i == c.sound, names = names || guide, chosen = guide && i == at, full = i == full,
+                    s, heard = i == c.sound, names = names || guide, chosen = guide && i == at || swap == s.key, full = i == full,
                     modifier = Modifier.offset(r.x.dp, r.y.dp).size(r.w.dp, r.h.dp)
                         .focusProperties { canFocus = full < 0 || i == full }
                         .then(if (i == at) Modifier.focusRequester(back) else Modifier)
                         .tvFocus(mem, "${s.key}", first = i == c.sound).multiKeys { fill(null); target = i; guide = true }
+                        .then(if (Tv.on && !guide && full < 0 && swap == null && r.y + r.h >= maxHeight.value - 1f) Modifier.onPreviewKeyEvent { e -> // nothing further down but the guide
+                            if (e.nativeKeyEvent.keyCode != android.view.KeyEvent.KEYCODE_DPAD_DOWN) false
+                            else { if (e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) { target = i; guide = true }; true }
+                        } else Modifier)
                         .remoteLongPress({ if (s.used) menu = i else onChoose() }, menu = true),
                     onFocus = { poke++; target = i },
                     onLong = { if (s.used) menu = i else onChoose() },
                     onDouble = if (s.channel == null) null else ({ fill(if (i == full) null else i) }),
                 ) {
+                    swap?.let { k -> swap = null; c.swap(c.screens.indexOfFirst { it.key == k }, i); poke++; return@Tile }
                     val seen = names
                     poke++
                     target = i
@@ -425,14 +461,21 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
             }
         }
         // Phones: a plain button, shown with the names
-        if (names && !Tv.on && full >= 0) TextButton(onClick = { fill(null) }, modifier = Modifier.align(Alignment.TopEnd).padding(12.dp).clip(RoundedCornerShape(50)).background(Color(0xCC1E1E1E))) {
-            Text("All pictures", color = Color.White)
+        if (names && !Tv.on && full >= 0) Row(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
+            TextButton(onClick = { fill(null) }, modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xCC1E1E1E))) { Text("All pictures", color = Color.White) }
+            Spacer(Modifier.width(8.dp))
+            StopPill(onKill)
         } else if (names && !Tv.on && !guide && c.screens.any { it.used }) Row(Modifier.align(Alignment.TopEnd).padding(12.dp)) {
             val pill = Modifier.clip(RoundedCornerShape(50)).background(Color(0xCC1E1E1E))
             TextButton(onClick = { guide = true }, modifier = pill) { Text("Guide", color = Color.White) }
             Spacer(Modifier.width(8.dp))
+            IconButton(onClick = { startSwap(at) }, modifier = pill) { Icon(Icons.Filled.SwapHoriz, "Swap pictures", tint = Color.White) }
+            Spacer(Modifier.width(8.dp))
             TextButton(onClick = onChoose, modifier = pill) { Icon(Icons.Filled.Add, null, tint = Color.White); Spacer(Modifier.width(6.dp)); Text("Choose channels", color = Color.White) }
+            Spacer(Modifier.width(8.dp))
+            StopPill(onKill)
         }
+        if (swap != null) Text("Choose the picture to swap it with", color = Color.White, fontSize = 16.sp, modifier = Modifier.align(Alignment.Center).clip(RoundedCornerShape(10.dp)).background(Color(0xE61E1E1E)).padding(horizontal = 18.dp, vertical = 10.dp))
         if (guide) MultiGuide(c, at, short, Modifier.offset(y = top).size(maxWidth, maxHeight - top)) { guide = false }
         val max = limit
         if (max != null && showing > max) {
@@ -464,10 +507,12 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
                     s.queue.lastOrNull { it.start <= now && it.end > now }?.let { x -> MenuRow("Switch to ${x.title}") { pick { c.take(i, x) } } } // put off earlier
                     MenuRow(if (s.queue.isEmpty()) "Queue a program for this place" else "Queue (${s.queue.size})") { pick { if (s.queue.isEmpty()) queueing = i else queue = i } }
                     MenuRow("Choose channels") { pick(onChoose) }
-                    MenuRow("Swap just this channel") { pick { picking = i } }
+                    MenuRow("Change just this channel") { pick { picking = i } }
+                    if (c.screens.size > 1) MenuRow("Swap places with another picture") { pick { startSwap(i) } }
                     if (c.big == i) MenuRow("Make all the same size") { pick { c.makeBig(null) } }
                     else MenuRow("Make this one bigger") { pick { c.makeBig(i) } }
                     MenuRow("Remove this screen", color = Pal.Red) { pick { c.remove(i) } }
+                    MenuRow("Stop all and disconnect", color = Pal.Red) { pick(onKill) }
                     val tv = TvRemote.tv
                     if (tv != null) MenuRow("Show all of these on ${tv.name}", color = Pal.Blue) { pick(onSend) }
                 }
@@ -612,6 +657,11 @@ private fun MultiPicker(pid: String, start: List<Pick>, onCancel: () -> Unit, on
             }
         }
     }
+}
+
+@Composable
+private fun StopPill(onKill: () -> Unit) = IconButton(onClick = onKill, modifier = Modifier.clip(RoundedCornerShape(50)).background(Color(0xCC1E1E1E))) {
+    Icon(Icons.Filled.PowerSettingsNew, "Stop and disconnect", tint = Pal.Red)
 }
 
 @Composable

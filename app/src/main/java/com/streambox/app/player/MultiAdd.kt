@@ -168,10 +168,11 @@ fun ShowHit.entry(): EpgEntry? = if (timed) EpgEntry(title, "", start, end) else
 
 /**
  * Adds a channel or programme to multiscreen: asks where, or with quick = true uses an open place or the
- * oldest one. Works on [c] when multiscreen is showing, otherwise on what it will open with.
+ * oldest one. Works on [showing] when multiscreen is showing, otherwise on what it will open with.
  */
 @Composable
-fun rememberMultiAdd(pid: String, c: MultiController? = null): (LiveStream, EpgEntry?, Boolean) -> Unit {
+fun rememberMultiAdd(pid: String, showing: MultiController? = null): (LiveStream, EpgEntry?, Boolean) -> Unit {
+    val c = showing ?: Mini.multi?.takeIf { it.pid == pid } // in the small window counts too
     val ctx = LocalContext.current
     var asking by remember { mutableStateOf<Pick?>(null) }
     var placed by remember { mutableStateOf<Int?>(null) }

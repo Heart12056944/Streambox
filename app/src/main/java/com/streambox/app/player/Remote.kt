@@ -17,7 +17,7 @@ fun skipFor(repeats: Int): Long = when {
  *  - Controls showing: the arrows move between buttons and Back hides them.
  *  - Presets panel open: the arrows move around it and Back closes it.
  */
-class RemoteKeys(private val c: PlayerController, private val leave: () -> Unit) {
+class RemoteKeys(private val c: PlayerController, private val kill: () -> Unit, private val leave: () -> Unit) {
     private val taken = HashSet<Int>() // presses used up here, whose release must be too
 
     fun handle(e: KeyEvent): Boolean {
@@ -54,7 +54,7 @@ class RemoteKeys(private val c: PlayerController, private val leave: () -> Unit)
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK, KeyEvent.KEYCODE_SPACE -> { c.togglePlay(); c.show(); return true }
             KeyEvent.KEYCODE_MEDIA_PLAY -> { if (!c.isPlaying) c.togglePlay(); c.show(); return true }
             KeyEvent.KEYCODE_MEDIA_PAUSE -> { if (c.isPlaying) c.togglePlay(); c.show(); return true }
-            KeyEvent.KEYCODE_MEDIA_STOP -> { leave(); return true }
+            KeyEvent.KEYCODE_MEDIA_STOP -> { kill(); return true }
             KeyEvent.KEYCODE_MEDIA_REWIND -> { if (c.isLive) c.show() else c.nudge(-10_000); return true }
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { if (c.isLive) c.show() else c.nudge(10_000); return true }
             KeyEvent.KEYCODE_MEDIA_NEXT -> { c.step(1); return true }

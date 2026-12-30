@@ -11,7 +11,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -52,6 +57,8 @@ class MainActivity : ComponentActivity() {
         }
         if (savedInstanceState == null) { playFromAlert(intent); sendTo.value = SendTarget.from(intent.data) }
     }
+
+    override fun onDestroy() { super.onDestroy(); if (isFinishing) com.streambox.app.player.Mini.stop() }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -118,11 +125,13 @@ fun AppNav(searchKey: Int = 0) {
         else nav.navigate("profiles") { popUpTo(nav.graph.id) { inclusive = true } }
     }
 
-    Column(
-        Modifier.fillMaxSize().background(Color.Black)
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Row(
+        Modifier.fillMaxSize()
             .then(if (Tv.on) Modifier.padding(horizontal = 36.dp, vertical = 16.dp) else Modifier) // some TVs cut off the edges
             .navigationBarsPadding().imePadding()
     ) {
+    Column(Modifier.weight(1f).fillMaxHeight()) {
         NavHost(navController = nav, startDestination = start, modifier = Modifier.weight(1f)) {
 
             composable("profiles") {
@@ -219,5 +228,9 @@ fun AppNav(searchKey: Int = 0) {
             }
         }
         CastingBar()
+    }
+    if (Tv.on) com.streambox.app.player.MiniPanel(Modifier.width(290.dp))
+    }
+    if (!Tv.on) Box(Modifier.fillMaxSize().systemBarsPadding().imePadding()) { com.streambox.app.player.MiniWindow() }
     }
 }

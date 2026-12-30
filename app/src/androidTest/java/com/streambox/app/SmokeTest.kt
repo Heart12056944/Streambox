@@ -30,6 +30,7 @@ class SmokeTest {
             d.executeShellCommand("pm grant ${ctx.packageName} android.permission.POST_NOTIFICATIONS")
             Repo.prefs.upsert(p)
             Repo.prefs.pauseDownloadsWhileWatching = true
+            Repo.prefs.miniPlayer = false // the small window has its own test
         }
     }
 
@@ -263,6 +264,35 @@ class SmokeTest {
     fun gone(t: String, ms: Long = 8000) = until("\"$t\" gone", ms) { d.findObject(By.textContains(t)) == null }
 
     /** A pretend TV with Streambox on it, to test the phone's side. */
+    @Test fun k_small_window() {
+        fun get(path: String) = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url("http://10.0.2.2:8765$path").build()).execute().use { it.body!!.string() }
+        fun conns() = get("/conns").trim('[', ']').split(",").map { it.trim().toInt() } // streams open at the provider now, and at most
+        fun main(f: () -> Unit) = inst.runOnMainSync(f)
+        val fmt = Repo.prefs.liveFormat; Repo.prefs.miniPlayer = true; Repo.prefs.liveFormat = "ts"; Repo.prefs.liveLayout = "list"; get("/allts?on=1")
+        try {
+            until("nothing open") { conns()[0] == 0 }; get("/connsreset")
+            home(); tap("LIVE TV"); tap("Sports"); tap("Hockey Channel 2"); until("plays") { PlayerController.active?.isPlaying == true }; val c = PlayerController.active!!; assertEquals(1, conns()[0]); Thread.sleep(800)
+            d.pressBack(); until("small window") { Mini.single === c }; desc("Stop and disconnect")!!; until("upright", 10000) { d.displayHeight > d.displayWidth }; Thread.sleep(1500); assertTrue("never stopped", c.isPlaying); assertEquals(listOf(1, 1), conns()); shot("71_small_one"); assertNotNull(d.findObject(By.text("Hockey Channel 1")))
+            desc("Full screen")!!.click(); until("full size, same player") { Mini.single == null && PlayerController.active === c && c.isPlaying }; Thread.sleep(1200); assertEquals(listOf(1, 1), conns()); shot("72_full_again"); d.pressBack(); until("small again") { Mini.single === c }; until("upright", 10000) { d.displayHeight > d.displayWidth }; Thread.sleep(1500)
+            tap("Hockey Channel 1"); until("the new one takes over") { PlayerController.active.let { it !== c && it?.isPlaying == true } }; Thread.sleep(700); assertEquals("one at a time", 1, conns()[0]); println("ONE-CHANGE max ${conns()[1]}")
+            press("Stop and disconnect"); until("hung up", 6000) { conns()[0] == 0 }; assertFalse(Mini.on); assertNull(PlayerController.active); until("list", 10000) { d.displayHeight > d.displayWidth }; Thread.sleep(1200)
+            // Multiscreen
+            main { MultiActivity.open(Foreground.top!!, "t1", MultiSetup(listOf(Preset("1", "Hockey Channel 1"), Preset("2", "Hockey Channel 2")))) }
+            until("two") { MultiActivity.active?.screens?.let { l -> var n = 0; main { n = l.count { it.player?.isPlaying == true } }; n == 2 } == true }; val m = MultiActivity.active!!; assertEquals(2, conns()[0]); get("/connsreset")
+            val nx = NextShow(Preset("3", "Hockey Channel 3"), "Later game", nowSec() + 3000, nowSec() + 6000); main { m.put(0, nx.channel, nx) }; Thread.sleep(3000); assertEquals("a queue uses no connection", listOf(2, 2), conns())
+            main { m.take(0, nx) }; until("switched") { var on = false; main { on = m.screens[0].channel?.id == "3" && m.screens[0].player?.isPlaying == true }; on }; Thread.sleep(500); println("QUEUE-SWITCH ${conns()}"); assertEquals("nor an extra one when it switches", listOf(2, 2), conns())
+            val kept = m.screens.map { it.player }; d.pressBack(); until("both in the small window") { Mini.multi === m }; desc("Swap pictures")!!; until("upright", 10000) { d.displayHeight > d.displayWidth }; Thread.sleep(1500); shot("73_small_multi"); assertEquals(listOf(2, 2), conns()); assertEquals(kept, m.screens.map { it.player })
+            desc("Swap pictures")!!.click(); until("swapped", 4000) { m.screens.map { it.channel?.id } == listOf("2", "3") }; assertEquals("sound stays with its picture", "3", m.screens[m.sound].channel?.id); assertEquals(kept.reversed(), m.screens.map { it.player }); shot("74_swapped")
+            val w = desc("Playing now")!!.visibleBounds; d.drag(w.centerX(), w.centerY(), d.displayWidth / 3, d.displayHeight / 3, 30); Thread.sleep(700); val w2 = desc("Playing now")!!.visibleBounds; assertTrue("moved $w $w2", w2.top < w.top - 200); shot("75_dragged")
+            // Adding from a list goes straight into what's playing
+            d.pressHome(); until("lets go while you're in another app", 8000) { conns()[0] == 0 }; assertTrue(Mini.on)
+            ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); until("back to both", 20000) { conns()[0] == 2 }; desc("Playing now")!!.click(); until("full size") { Mini.multi == null && MultiActivity.active === m }
+            Thread.sleep(1000); if (d.findObject(By.text("Guide")) == null) { d.click(d.displayWidth / 2, d.displayHeight / 4); Thread.sleep(900); if (d.findObject(By.text("Close")) != null) { d.pressBack(); Thread.sleep(500) } }; shot("76_buttons")
+            desc("Swap pictures")!!.click(); until("swapped at full size", 4000) { m.screens.map { it.channel?.id } == listOf("3", "2") }; d.pressBack(); until("small", 8000) { Mini.multi === m }; until("upright", 10000) { d.displayHeight > d.displayWidth }; Thread.sleep(1200)
+            desc("Stop and disconnect")!!.click(); until("all hung up", 6000) { conns()[0] == 0 }; assertFalse(Mini.on); assertFalse(com.streambox.app.data.Watching.playing); Thread.sleep(500); assertNull(d.findObject(By.desc("Stop and disconnect")))
+        } finally { main { Mini.stop() }; Repo.prefs.miniPlayer = false; Repo.prefs.liveFormat = fmt; get("/allts") }
+    }
+
     @Test fun l_play_on_tv() {
         val asks = java.util.Collections.synchronizedList(ArrayList<PlayAsk>()); val did = java.util.Collections.synchronizedList(ArrayList<String>())
         var st = LinkStatus(); val js = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }

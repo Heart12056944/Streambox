@@ -29,7 +29,7 @@ class TvTest {
         val d: UiDevice = UiDevice.getInstance(inst)
         val ctx = inst.targetContext
         val p = Profile(id = "t1", name = "Test TV", serverUrl = "http://10.0.2.2:8765", username = "u", password = "p", isDefault = true)
-        @BeforeClass @JvmStatic fun setup() { Configurator.getInstance().waitForIdleTimeout = 0 }
+        @BeforeClass @JvmStatic fun setup() { Configurator.getInstance().waitForIdleTimeout = 0; Repo.prefs.miniPlayer = false }
         const val UP = KeyEvent.KEYCODE_DPAD_UP; const val DOWN = KeyEvent.KEYCODE_DPAD_DOWN
         const val LEFT = KeyEvent.KEYCODE_DPAD_LEFT; const val RIGHT = KeyEvent.KEYCODE_DPAD_RIGHT
         const val OK = KeyEvent.KEYCODE_DPAD_CENTER; const val BACK = KeyEvent.KEYCODE_BACK
@@ -322,6 +322,23 @@ class TvTest {
         soon("8", "Second", 25); see("Second is about to start"); go("Switch now"); key(OK); until("switched early", 5000) { c.screens[0].channel?.id == "8" && c.screens[0].queue.none { it.title == "Second" || it.title == "Overtime" } }
         soon("7", "Third", 6); see("Third is about to start"); until("switched with no answer", 15000) { c.screens[0].channel?.id == "7" }; gone("Third is about"); Thread.sleep(800); assertNotNull("remote has something to be on", focus()); until("plays", 15000) { c.screens.all { it.player?.isPlayingNow() == true } }
         key(BACK); until("left", 6000) { MultiActivity.active == null }; Repo.prefs.liveLayout = "list"
+    }
+    @Test fun k_small_window() {
+        Repo.prefs.miniPlayer = true; Repo.prefs.liveLayout = "list"; Repo.prefs.setMultiCategory("t1", "1")
+        try {
+            home(); open("LIVE TV", "Sports"); ok("Hockey Channel 2"); until("plays") { PlayerController.active?.isPlaying == true }; val c = PlayerController.active!!; Thread.sleep(6000); key(BACK)
+            until("small window") { Mini.single === c }; see("Playing now"); Thread.sleep(1500); assertTrue(c.isPlaying); assertNotNull(focus()); shot("t90_small_one")
+            ok("Stop and disconnect"); until("stopped", 5000) { !Mini.on && PlayerController.active == null }; gone("Playing now"); Thread.sleep(800); assertNotNull("remote has something to be on", focus())
+            main { MultiActivity.open(Foreground.top!!, "t1", MultiSetup(listOf("1", "2", "3", "4").map { Preset(it, "Hockey Channel $it") })) }
+            until("four") { MultiActivity.active?.screens?.all { it.player?.isPlayingNow() == true } == true }; val m = MultiActivity.active!!; Thread.sleep(800)
+            // Down goes to the lower pictures first, then to the guide
+            key(DOWN, 1, 700); assertNull(d.findObject(By.textContains("Choosing for place"))); key(DOWN, 1, 700); see("Choosing for place 3"); until("remote is in the guide", 8000) { (focus()?.top ?: 0) > d.displayHeight * 0.2 }; shot("t91_down_guide"); key(BACK); gone("Choosing for place"); Thread.sleep(700)
+            // Swap: choose the other picture
+            key(KeyEvent.KEYCODE_MENU); ok("Swap places with another picture"); see("Choose the picture to swap"); shot("t92_swap"); key(UP, 1, 500); key(OK); until("swapped", 4000) { m.screens.map { it.channel?.id } == listOf("3", "2", "1", "4") }; gone("Choose the picture to swap")
+            Thread.sleep(700); key(BACK); until("small window with four") { Mini.multi === m }; see("Playing now"); Thread.sleep(1500); until("still playing", 8000) { m.screens.all { it.player?.isPlayingNow() == true } }; shot("t93_small_four")
+            ok("Swap pictures"); until("swapped here", 4000) { m.screens.map { it.channel?.id } != listOf("3", "2", "1", "4") }
+            ok("Full screen"); until("full size", 8000) { Mini.multi == null && MultiActivity.active === m }; Thread.sleep(1500); key(KeyEvent.KEYCODE_MENU); ok("Stop all and disconnect"); until("all stopped", 6000) { MultiActivity.active == null && !Mini.on && !Watching.playing }; Thread.sleep(800); assertNotNull(focus())
+        } finally { main { Mini.stop() }; Repo.prefs.miniPlayer = false }
     }
     fun androidx.media3.exoplayer.ExoPlayer.isPlayingNow(): Boolean { var r = false; main { r = isPlaying }; return r }
     fun MultiController.hears(): List<Boolean> { var r = emptyList<Boolean>(); main { r = screens.map { it.player?.currentTracks?.isTypeSelected(1) == true } }; return r }

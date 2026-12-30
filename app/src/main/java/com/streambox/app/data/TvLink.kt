@@ -31,9 +31,9 @@ object Foreground : Application.ActivityLifecycleCallbacks {
     /** The screen on top, for starting playback from outside it. */
     val top: Activity? get() = started.lastOrNull()
 
-    override fun onActivityStarted(a: Activity) { started -= a; started += a; visible.value = true }
+    override fun onActivityStarted(a: Activity) { started -= a; started += a; visible.value = true; com.streambox.app.player.Mini.wake() }
     override fun onActivityResumed(a: Activity) { started -= a; started += a }
-    override fun onActivityStopped(a: Activity) { started -= a; visible.value = started.isNotEmpty() }
+    override fun onActivityStopped(a: Activity) { started -= a; visible.value = started.isNotEmpty(); if (started.isEmpty() && !a.isChangingConfigurations) com.streambox.app.player.Mini.sleep() }
     override fun onActivityCreated(a: Activity, b: Bundle?) {}
     override fun onActivityPaused(a: Activity) {}
     override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
@@ -208,7 +208,7 @@ object TvLink {
                 else when (ask.query["do"]) {
                     "toggle" -> { c.togglePlay(); c.show() }
                     "seek" -> { c.seekTo(value); c.show() }
-                    "stop" -> (Foreground.top as? com.streambox.app.player.PlayerActivity)?.finish()
+                    "stop" -> (Foreground.top as? com.streambox.app.player.PlayerActivity)?.finish() ?: com.streambox.app.player.Mini.stop()
                     else -> return HttpReply(400, "Unknown command")
                 }
             }

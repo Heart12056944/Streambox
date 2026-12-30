@@ -342,6 +342,8 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit, onFireTv: () -> Unit)
             runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
         }
         UpdateRow(version)
+        var mini by remember { mutableStateOf(Repo.prefs.miniPlayer) }
+        OptionRow("Keep playing when you go back", "Leaves what you're watching in a small window. It goes on using your provider's connections until you stop it.", mini) { mini = it; Repo.prefs.miniPlayer = it }
         if (!Tv.on) {
             var auto by remember { mutableStateOf(Repo.prefs.autoUpdate) }
             if (Updates.canSelfUpdate(ctx)) OptionRow("Update automatically", "Downloads new versions on Wi-Fi and installs them while you're not using the app.", auto) { auto = it; Repo.prefs.autoUpdate = it }

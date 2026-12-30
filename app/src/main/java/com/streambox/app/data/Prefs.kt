@@ -409,6 +409,11 @@ class Prefs(context: Context) {
     fun multiCategory(pid: String): String? = sp.getString("multicat_$pid", null)
     fun setMultiCategory(pid: String, id: String) = sp.edit().putString("multicat_$pid", id).apply()
 
+    /** Backing out of a channel leaves it playing in a small window. */
+    var miniPlayer: Boolean
+        get() = sp.getBoolean("mini_player", true)
+        set(v) = sp.edit().putBoolean("mini_player", v).apply()
+
     // ---------- Updates ----------
 
     var lastUpdateCheck: Long

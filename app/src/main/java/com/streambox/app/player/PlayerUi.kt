@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Subtitles
@@ -94,9 +95,10 @@ import com.streambox.app.data.fmtTime
 import com.streambox.app.data.nowSec
 import com.streambox.app.ui.NetImage
 import com.streambox.app.ui.Pal
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -105,10 +107,10 @@ import java.util.Locale
 @OptIn(UnstableApi::class)
 class PlayerController(
     val player: ExoPlayer,
-    private val scope: CoroutineScope,
-    private val onPlayingChanged: () -> Unit,
-    private val onSleep: () -> Unit,
+    var onPlayingChanged: () -> Unit,
+    var onSleep: () -> Unit,
 ) : CastManager.Listener {
+    private val scope = MainScope() // outlives the screen that opened it, for the small window
     var pid by mutableStateOf("")
     var items by mutableStateOf(emptyList<PlayItem>())
     var index by mutableIntStateOf(0)
@@ -213,6 +215,7 @@ class PlayerController(
         if (CastManager.listener === this) CastManager.listener = null
         if (active === this) active = null
         Watching.playing = false
+        scope.cancel()
         player.release()
     }
 
@@ -517,7 +520,7 @@ fun fmtMs(ms: Long): String {
 
 @OptIn(UnstableApi::class)
 @Composable
-fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip: (() -> Unit)?, onMulti: () -> Unit) {
+fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip: (() -> Unit)?, onMulti: () -> Unit, onKill: () -> Unit) {
     val item = c.current ?: return
     var resize by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var resizeLabel by remember { mutableStateOf<String?>(null) }
@@ -720,6 +723,9 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
                                 tint = if (on != null) Pal.Red else Color.White, modifier = Modifier.size(32.dp))
                         }
                     }
+                    IconButton(onClick = onKill, modifier = Modifier.tvRing().size(60.dp)) {
+                        Icon(Icons.Filled.PowerSettingsNew, "Stop and disconnect", tint = Pal.Red, modifier = Modifier.size(32.dp))
+                    }
                     if (favType != null && c.pid.isNotEmpty()) {
                         val fav = item.id in favs
                         IconButton(
@@ -814,7 +820,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     recording?.let { r ->
         com.streambox.app.ui.RecordDialog(c.pid, r.id, r.name, r.icon, null,
             // With a single connection, playing on would fight the recording for it
-            onStarted = { limit -> if (limit == 1 && !c.casting) onBack() }) { recording = null }
+            onStarted = { limit -> if (limit == 1 && !c.casting) onKill() }) { recording = null }
     }
     if (showGuide) GuideDialog(item.name, epg) { showGuide = false }
 }

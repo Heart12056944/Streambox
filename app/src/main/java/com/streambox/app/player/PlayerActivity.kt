@@ -12,6 +12,7 @@ import android.util.Rational
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.annotation.OptIn
 import androidx.annotation.RequiresApi
 import androidx.activity.compose.setContent
@@ -22,7 +23,6 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -43,7 +43,7 @@ class PlayerActivity : ComponentActivity() {
     private lateinit var player: ExoPlayer
     private lateinit var controller: PlayerController
     private val inPip = mutableStateOf(false)
-    private val remote by lazy { RemoteKeys(controller) { finish() } }
+    private val remote by lazy { RemoteKeys(controller, kill = { kill() }) { leave() } }
 
     private val pipListener = Consumer<PictureInPictureModeChangedInfo> { info ->
         inPip.value = info.isInPictureInPictureMode
@@ -55,8 +55,10 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val going = if (intent.getBooleanExtra("resume", false)) Mini.takeSingle() else null // full size again
+        if (going == null) Mini.stop() // its connection is needed
         loadDeepLink(intent)
-        if (PlayQueue.items.isEmpty()) { finish(); return } // process was restarted; nothing to play
+        if (going == null && PlayQueue.items.isEmpty()) { finish(); return } // process was restarted; nothing to play
         applyOrientation()
 
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -66,9 +68,10 @@ class PlayerActivity : ComponentActivity() {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
 
+        onBackPressedDispatcher.addCallback(this) { leave() }
         val httpFactory = OkHttpDataSource.Factory(Repo.http).setUserAgent(USER_AGENT)
-        val dataSource = DefaultDataSource.Factory(this, httpFactory) // also handles file:// for downloads
-        player = ExoPlayer.Builder(this)
+        val dataSource = DefaultDataSource.Factory(applicationContext, httpFactory) // also handles file:// for downloads
+        player = going?.player ?: ExoPlayer.Builder(applicationContext)
             .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
             .setLoadControl(
                 DefaultLoadControl.Builder()
@@ -80,8 +83,10 @@ class PlayerActivity : ComponentActivity() {
             .build()
 
         CastManager.init(this)
-        controller = PlayerController(player, lifecycleScope, onPlayingChanged = { playbackChanged() }, onSleep = { finish() })
-        controller.loadQueue()
+        controller = going ?: PlayerController(player, {}, {})
+        controller.onPlayingChanged = { playbackChanged() }
+        controller.onSleep = { finish() }
+        if (going == null) controller.loadQueue()
         addOnPictureInPictureModeChangedListener(pipListener)
         updatePipParams(true)
 
@@ -90,7 +95,8 @@ class PlayerActivity : ComponentActivity() {
                 PlayerScreen(
                     c = controller,
                     inPip = inPip.value,
-                    onBack = { finish() },
+                    onBack = { leave() },
+                    onKill = { kill() },
                     onPip = if (pipSupported()) ({ enterPip() }) else null,
                     onMulti = {
                         val now = controller.current
@@ -104,6 +110,26 @@ class PlayerActivity : ComponentActivity() {
                 TvPairPrompt()
             }
         }
+    }
+
+    private var kept = false // playing on in the small window
+
+    /** Back: leaves it playing in the small window, if there's something to see. */
+    private fun leave() {
+        if (isFinishing) return
+        if (keepsPlaying(this) && !controller.casting && controller.error == null && player.playbackState.let { it == androidx.media3.common.Player.STATE_READY || it == androidx.media3.common.Player.STATE_BUFFERING }) {
+            kept = true
+            controller.saveProgress()
+            Mini.put(controller)
+        }
+        finish()
+    }
+
+    /** Ends it and closes the connection. */
+    private fun kill() {
+        if (controller.casting) CastManager.disconnect()
+        finish()
+        Mini.hangUp()
     }
 
     /** Keep the screen on and offer picture-in-picture only while the video is on this phone. */
@@ -122,6 +148,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (!intent.getBooleanExtra("resume", false)) Mini.stop()
         loadDeepLink(intent)
         if (::controller.isInitialized) controller.loadQueue()
     }
@@ -199,7 +226,7 @@ class PlayerActivity : ComponentActivity() {
     /** Leaving with Back: stop now. Android may not get round to onStop for several seconds. */
     override fun onPause() {
         super.onPause()
-        if (isFinishing && ::controller.isInitialized) {
+        if (isFinishing && !kept && ::controller.isInitialized) {
             controller.visible = false
             controller.saveProgress()
             player.stop() // closes the connection too, so whatever opens next can use it
@@ -208,7 +235,7 @@ class PlayerActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        if (::controller.isInitialized && !isInPictureInPictureMode) {
+        if (::controller.isInitialized && !kept && !isInPictureInPictureMode) {
             controller.visible = false
             controller.saveProgress()
             player.pause()
@@ -218,7 +245,7 @@ class PlayerActivity : ComponentActivity() {
     override fun onDestroy() {
         if (::controller.isInitialized) {
             removeOnPictureInPictureModeChangedListener(pipListener)
-            controller.release()
+            if (!kept) controller.release()
         }
         super.onDestroy()
     }

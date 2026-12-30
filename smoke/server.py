@@ -1,8 +1,8 @@
 """A pretend Xtream provider for testing."""
-import base64, json, os, re, threading, time
+import base64, json, os, re, select, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
-M='smoke/media'; lock=threading.Lock(); S={'now':0,'max':0,'log':[],'dropped':[]}
+M='smoke/media'; lock=threading.Lock(); S={'live':0,'livemax':0,'allts':bool(os.environ.get('ALLTS')),'now':0,'max':0,'log':[],'dropped':[]}
 def b(s): return base64.b64encode(s.encode()).decode()
 now=int(time.time()); half=now-now%1800
 SHOWS=['NHL Hockey : Utah Mammoth at Vancouver Canucks','SC','2027 IIHF World Junior Championship : Canada vs. Sweden','The Office']
@@ -33,17 +33,25 @@ class H(BaseHTTPRequestHandler):
                 f=lambda t: time.strftime('%Y%m%d%H%M%S +0000',time.gmtime(t))
                 return self.out(('<tv>'+''.join(f'<programme start="{f(x)}" stop="{f(y)}" channel="ch{c}"><title>{t}</title></programme>' for c in range(1,9) for x,y,t in prog(c))+'</tv>').encode(),'text/xml')
             if p=='/stats': return self.out(json.dumps(S).encode())
+            if p=='/allts': S['allts']='on' in q; return self.out(b'{}')
+            if p=='/conns': return self.out(json.dumps([S['live'],S['livemax']]).encode())
+            if p=='/connsreset': S['livemax']=S['live']; return self.out(b'{}')
             if p=='/reset': S.update(max=0,log=[]); return self.out(b'{}')
             m=re.match(r'/live/u/p/(\d+)\.m3u8',p)
             if m: return self.out(open(f'{M}/live.m3u8','rb').read(),'application/x-mpegURL')
-            m=re.match(r'/live/u/p/\d+\.ts$' if os.environ.get('ALLTS') else r'/live/u/p/5\.ts$',p)
+            m=re.match(r'/live/u/p/\d+\.ts$' if S['allts'] else r'/live/u/p/5\.ts$',p)
             if m: # one endless stream, cut off the first time
                 d=b''.join(open(f'{M}/seg{i:03d}.ts','rb').read() for i in range(12)); cut='rec' not in S['dropped']; S['dropped'].append('rec')
                 self.send_response(200); self.send_header('Content-Type','video/mp2t'); self.send_header('Connection','close'); self.end_headers(); self.close_connection=True
                 step=len(d)//96
-                for i in range(96):
-                    if cut and i==12: return
-                    self.wfile.write(d[i*step:(i+1)*step]); time.sleep(0.5)
+                with lock: S['live']+=1; S['livemax']=max(S['livemax'],S['live'])
+                try:
+                    for i in range(96*20):
+                        if cut and i==12: return
+                        i%=96; self.wfile.write(d[i*step:(i+1)*step])
+                        if select.select([self.connection],[],[],0.5)[0]: return # hung up
+                finally:
+                    with lock: S['live']-=1
                 return
             m=re.match(r'/live/u/p/(seg\d+\.ts)',p)
             if m: return self.out(open(f'{M}/{m[1]}','rb').read(),'video/mp2t')

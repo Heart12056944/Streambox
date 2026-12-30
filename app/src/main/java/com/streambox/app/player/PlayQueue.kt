@@ -37,6 +37,12 @@ object PlayQueue {
 
 fun Context.play(pid: String, items: List<PlayItem>, index: Int) {
     if (items.isEmpty()) return
+    val want = items[index.coerceIn(0, items.lastIndex)]
+    Mini.single?.takeIf { PlayQueue.startMs == null && it.pid == pid && it.error == null && it.current?.kind == want.kind && it.current?.id == want.id }?.let {
+        it.items = items // already playing in the small window: just make it full size
+        it.index = index.coerceIn(0, items.lastIndex)
+        return Mini.open(this)
+    }
     PlayQueue.pid = pid
     PlayQueue.items = items
     PlayQueue.index = index.coerceIn(0, items.lastIndex)
