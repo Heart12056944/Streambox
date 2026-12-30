@@ -312,7 +312,7 @@ class SmokeTest {
             d.pressBack(); until("closed", 8000) { conns()[0] == 0 }; Thread.sleep(1500); val left = File(ctx.cacheDir, "live").listFiles().orEmpty(); assertTrue("cleans up: ${left.size}", left.isEmpty())
             // One picture of several, at full size
             main { MultiActivity.open(Foreground.top!!, "t1", MultiSetup(listOf(Preset("1", "Hockey Channel 1"), Preset("2", "Hockey Channel 2")))) }
-            until("two") { MultiActivity.active?.screens?.let { l -> main { l.count { it.player?.isPlaying == true } } == 2 } == true }; val m = MultiActivity.active!!; Thread.sleep(12000); main { m.fill(0) }; Thread.sleep(700); shot("83_multi_full")
+            until("two") { MultiActivity.active?.screens?.let { l -> main { l.count { it.player?.isPlaying == true } } == 2 } == true }; val m = MultiActivity.active!!; Thread.sleep(12000); main { m.fill(0) }; Thread.sleep(700); d.click(d.displayWidth / 2, d.displayHeight / 3); Thread.sleep(900); shot("83_multi_full")
             desc("Pause", 3000)!!.click(); until("paused", 4000) { !m.screens[0].playing }; assertTrue("the other goes on", main { m.screens[1].player!!.isPlaying }); Thread.sleep(3000); desc("Back 10 seconds")!!.click(); Thread.sleep(1500); desc("Play")!!.click()
             until("behind, and playing", 8000) { main { m.screens[0].player!!.isPlaying && m.screens[0].live!!.behind() > 9000 } }; assertEquals(2, conns()[0]); d.pressBack(); until("all pictures", 4000) { m.fullAt < 0 }; assertTrue(main { m.screens[0].live!!.behind() } > 9000); d.pressBack(); until("closed", 8000) { conns()[0] == 0 }
         } finally { Repo.prefs.liveFormat = fmt; get("/allts") }
