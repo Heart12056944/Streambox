@@ -15,7 +15,7 @@ os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
 from PySide6.QtCore import (QAbstractListModel, QEvent, QLockFile, QModelIndex, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer,
                             QUrl, Signal)
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut
-from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
                                QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView, QMainWindow, QMenu, QMessageBox, QPushButton,
@@ -402,6 +402,11 @@ class Screen(QWidget):
         self.note.setStyleSheet("background: #000; color: #bbb; padding: 14px")
         self.player, self.sound = QMediaPlayer(self), QAudioOutput(self)
         self.player.setAudioOutput(self.sound)
+        # Pictures go to a sink that never changes, and on to whichever widget is showing them. Giving the
+        # player a new widget instead makes it seek, which a live channel can't do, so it would reconnect.
+        self.sink = QVideoSink(self)
+        self.player.setVideoSink(self.sink)
+        self.sink.videoFrameChanged.connect(self._frame)
         self.player.mediaStatusChanged.connect(self._status)
         self.player.errorOccurred.connect(lambda e, t: self._trouble(t))
         self.start_at = 0
@@ -417,6 +422,10 @@ class Screen(QWidget):
         self.watch.timeout.connect(self._check)
         self.tries = 0
 
+    def _frame(self, f):
+        if self.video:
+            self.video.videoSink().setVideoFrame(f)
+
     def show_video(self):
         self.video = QVideoWidget(self)
         self.video.setStyleSheet("background: #000")
@@ -425,11 +434,10 @@ class Screen(QWidget):
         # QVideoWidget draws in a child window of its own, which gets the mouse instead
         for c in self.video.findChildren(QWidget):
             c.installEventFilter(self)
-        self.player.setVideoOutput(self.video)
+        self._frame(self.sink.videoFrame())
 
     def drop_video(self):
         """Before moving to another window, which a surface that's being drawn on doesn't survive. The stream carries on."""
-        self.player.setVideoOutput(None)
         self.layout().removeWidget(self.video)
         self.video.hide()
         self.video.deleteLater()
@@ -1045,16 +1053,15 @@ class Small(QWidget):
             if page.under.isVisibleTo(page):
                 page.toggle_guide()
             page.fill(None)
-        self.page = page
-        self.move_to(self.lay, page)
-        self.swap.setVisible(isinstance(page, MultiPage))
-        self.title()
         if self.app.store.get("small_x") is None:
             at = self.app.screen().availableGeometry().bottomRight()
             self.move(at.x() - self.width() - 24, at.y() - self.height() - 60)
         else:
             self.move(self.app.store.get("small_x"), self.app.store.get("small_y"))
-        self.show()
+        self.page = page
+        self.move_to(self.lay, page)
+        self.swap.setVisible(isinstance(page, MultiPage))
+        self.title()
 
     def move_to(self, lay, page):
         for x in self.screens(page):
@@ -1063,6 +1070,8 @@ class Small(QWidget):
             hidden = w.isHidden()
             lay.insertWidget(k, w, 1 - k)
             w.setVisible(not hidden)
+        if lay is self.lay:
+            self.show()     # a surface made before its window exists stays black
         for x in self.screens(page):
             x.show_video()
 

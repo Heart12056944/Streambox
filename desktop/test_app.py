@@ -19,6 +19,10 @@ def until(what, f, secs=25):
     shot("FAIL"); raise AssertionError("timed out: " + what)
 def shot(n):
     QTest.qWait(300); w.screen().grabWindow(0).save(str(SHOTS / f"{n}.png"))
+def lit(x):
+    """How many colours are really on the screen where a widget is, so a black picture is noticed."""
+    a = x.mapToGlobal(QPoint(0, 0)); im = w.screen().grabWindow(0, a.x(), a.y(), x.width(), x.height()).toImage()
+    return len({im.pixel(im.width() * i // 16, im.height() * k // 4) for i in range(1, 16) for k in range(1, 4)})
 def titles(v): return [r.title for r in v.m.rows]
 
 # ----- rules -----
@@ -106,17 +110,17 @@ import json, urllib.request
 get = lambda path: json.loads(urllib.request.build_opener(urllib.request.ProxyHandler({})).open("http://127.0.0.1:8765" + path).read())
 w.close_player(); until("nothing open", lambda: get("/conns")[0] == 0); get("/connsreset"); w.store.set("small", True); w.go("live"); S = w.small
 w.play_channel(ch["2"]); until("one", lambda: s.playing); assert get("/conns") == [1, 1]
-w.escape(); assert S.isVisible() and S.page is w.player and w.pages.currentWidget() is w.nav["live"][1]; QTest.qWait(1200); assert s.playing and s.isVisible() and s.width() > 380 and S.name.text() == ch["2"]["name"] and get("/conns") == [1, 1]; shot("30_small_one"); S.grab().save(str(SHOTS / "31_small_one.png"))
-w.go("movie"); assert S.isVisible() and s.playing; S.back(); assert not S.isVisible() and w.pages.currentWidget() is w.player; QTest.qWait(500); assert s.playing and s.width() > 800 and get("/conns") == [1, 1]
+w.escape(); assert S.isVisible() and S.page is w.player and w.pages.currentWidget() is w.nav["live"][1]; QTest.qWait(1200); assert s.playing and s.isVisible() and s.width() > 380 and S.name.text() == ch["2"]["name"] and get("/conns") == [1, 1]; shot("30_small_one"); until("a picture, not black", lambda: lit(s) > 4); S.grab().save(str(SHOTS / "31_small_one.png"))
+w.go("movie"); assert S.isVisible() and s.playing; S.back(); assert not S.isVisible() and w.pages.currentWidget() is w.player; QTest.qWait(500); until("picture back at full size", lambda: lit(s) > 4); assert s.playing and s.width() > 800 and get("/conns") == [1, 1]
 w.go("live"); assert S.isVisible(); w.play_channel(ch["1"]); assert not S.isVisible(); until("the new one", lambda: s.playing); assert get("/conns") == [1, 1], get("/conns")
 w.leave_player(); S.close(); until("X hangs up", lambda: get("/conns")[0] == 0); assert not w.player.item and not S.page
 w.show_player(w.multi); M = w.multi; M.play([ch[c] for c in "123"]); until("three", lambda: all(z.playing for z in M.screens)); assert get("/conns")[0] == 3; get("/connsreset")
 now = time.time(); M.put(0, "4", (now + 900, now + 1800, "Later")); QTest.qWait(2500); assert get("/conns") == [3, 3], "a queue uses no connection"
 M.answer(core.take_place(M.places, 0, M.places[0]["next"])); until("switched", lambda: M.places[0]["ch"] == "4" and all(z.playing for z in M.screens)); assert get("/conns") == [3, 3], f"no extra one at the switch {get('/conns')}"
-M.swap(0, 2); assert [z["ch"] for z in M.places] == ["3", "2", "4"]; was = list(M.screens); w.escape(); assert S.isVisible() and S.page is M; QTest.qWait(1200); assert M.screens == was and all(z.playing and z.isVisible() for z in M.screens) and get("/conns") == [3, 3]; shot("32_small_multi"); S.grab().save(str(SHOTS / "33_small_multi.png"))
+M.swap(0, 2); assert [z["ch"] for z in M.places] == ["3", "2", "4"]; was = list(M.screens); w.escape(); assert S.isVisible() and S.page is M; QTest.qWait(1200); assert M.screens == was and all(z.playing and z.isVisible() for z in M.screens) and get("/conns") == [3, 3]; shot("32_small_multi"); until("pictures, not black", lambda: all(lit(z) > 4 for z in M.screens)); S.grab().save(str(SHOTS / "33_small_multi.png"))
 M.hear(0); S.swap.click(); assert [z["ch"] for z in M.places] == ["2", "3", "4"] and M.heard == 1 and [z.sound.isMuted() for z in M.screens] == [True, False, True]
 now = time.time(); M.put(0, "5", (now + 4, now + 900, "Soon")); until("asks in the small window", lambda: M.ask.isVisible() and M.ask.window() is S); until("queue still switches", lambda: M.places[0]["ch"] == "5"); assert place(ch["6"]) == ["5", "3", "4", "6"]; until("four", lambda: all(z.playing for z in M.screens))
-w.go("multi"); assert not S.isVisible() and w.pages.currentWidget() is M and M.area.window() is w; QTest.qWait(500); assert all(z.playing for z in M.screens); shot("34_back"); w.escape(); M.screens[0].double.emit(); assert w.pages.currentWidget() is M and not S.isVisible()
+w.go("multi"); assert not S.isVisible() and w.pages.currentWidget() is M and M.area.window() is w; QTest.qWait(500); assert all(z.playing for z in M.screens); shot("34_back"); until("pictures back at full size", lambda: all(lit(z) > 4 for z in M.screens)); w.escape(); M.screens[0].double.emit(); assert w.pages.currentWidget() is M and not S.isVisible()
 w.escape(); w.close_player(); until("all hung up", lambda: get("/conns")[0] == 0); assert not S.isVisible() and not M.places; w.store.set("small", False)
 w.go("settings"); shot("21_settings"); l = app.LoginDialog(w); l.server.setText("http://127.0.0.1:1"); l.user.setText("u"); l.word.setText("p"); l.check(); until("bad login explained", lambda: "reach" in l.msg.text())
 assert core.newest_build() > 20

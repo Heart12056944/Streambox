@@ -337,7 +337,7 @@ class TvTest {
             key(KeyEvent.KEYCODE_MENU); ok("Swap places with another picture"); see("Choose the picture to swap"); shot("t92_swap"); key(UP, 1, 500); key(OK); until("swapped", 4000) { m.screens.map { it.channel?.id } == listOf("3", "2", "1", "4") }; gone("Choose the picture to swap")
             Thread.sleep(700); key(BACK); until("small window with four") { Mini.multi === m }; see("Playing now"); Thread.sleep(1500); until("still playing", 8000) { m.screens.all { it.player?.isPlayingNow() == true } }; shot("t93_small_four")
             ok("Swap pictures"); until("swapped here", 4000) { m.screens.map { it.channel?.id } != listOf("3", "2", "1", "4") }
-            ok("Full screen"); until("full size", 8000) { Mini.multi == null && MultiActivity.active === m }; Thread.sleep(1500); key(KeyEvent.KEYCODE_MENU); ok("Stop all and disconnect"); until("all stopped", 6000) { MultiActivity.active == null && !Mini.on && !Watching.playing }; Thread.sleep(800); assertNotNull(focus())
+            ok("Full screen"); until("full size", 8000) { Mini.multi == null && MultiActivity.active === m }; Thread.sleep(1500); until("remote is on a picture") { focus() != null }; key(KeyEvent.KEYCODE_MENU); see("Watch full screen"); ok("Stop all and disconnect"); until("all stopped", 6000) { MultiActivity.active == null && !Mini.on && !Watching.playing }; Thread.sleep(800); assertNotNull(focus())
         } finally { main { Mini.stop() }; Repo.prefs.miniPlayer = false }
     }
     fun androidx.media3.exoplayer.ExoPlayer.isPlayingNow(): Boolean { var r = false; main { r = isPlaying }; return r }

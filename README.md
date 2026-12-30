@@ -44,6 +44,10 @@ Programs that haven't started are queued: the place switches to each one when it
 
 Inside multiscreen, the guide opens under the pictures and changes the one you're on.
 
+## Small window
+
+Going back from a channel or multiscreen leaves it playing in a small window: over the lists on a phone (drag it anywhere), beside them on a TV (press Right), and as a window of its own on a PC. It has Full screen, Swap (multiscreen) and Stop buttons. Stop ends playback and closes every connection to the provider. Settings can turn the small window off.
+
 ## Windows and Linux
 
 - **Windows 10/11:** https://github.com/Heart12056944/Streambox/releases/latest/download/Streambox-Windows-Setup.exe
