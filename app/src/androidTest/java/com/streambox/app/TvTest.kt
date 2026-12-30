@@ -311,6 +311,12 @@ class TvTest {
         see("Queue a program"); Thread.sleep(900); go("Search programs"); type("world juniors"); see("World Junior"); shot("t78_queue_search"); key(BACK, 1, 800)
         if (d.findObject(By.text("Queue a program")) == null) fail2<Unit>("Back closed the search"); go("Hockey Channel"); key(OK); until("queued with the remote", 6000) { queued() == 1 }
         see("Queue for place"); shot("t79_queue"); ok("World Junior"); until("taken off", 5000) { queued() == 0 }; go("Close"); key(OK); Thread.sleep(800); assertNotNull(focus())
+        // It asks before switching: keep, switch now, and no answer
+        fun soon(id: String, t: String, secs: Long) = main { c.put(0, Preset(id, "Hockey Channel $id"), NextShow(Preset(id, "Hockey Channel $id"), t, nowSec() + secs, nowSec() + 3000)) }
+        assertEquals("4", c.screens[0].channel!!.id); soon("7", "Overtime", 15); see("Overtime is about to start"); expectFocus("Keep watching"); shot("t80_ask"); key(OK); gone("Overtime is about"); Thread.sleep(14000)
+        assertEquals("4", c.screens[0].channel!!.id); assertTrue(c.screens[0].queue.single { it.title == "Overtime" }.hold > nowSec())
+        soon("8", "Second", 25); see("Second is about to start"); go("Switch now"); key(OK); until("switched early", 5000) { c.screens[0].channel?.id == "8" && c.screens[0].queue.none { it.title == "Second" || it.title == "Overtime" } }
+        soon("7", "Third", 6); see("Third is about to start"); until("switched with no answer", 15000) { c.screens[0].channel?.id == "7" }; gone("Third is about"); Thread.sleep(800); assertNotNull("remote has something to be on", focus()); until("plays", 15000) { c.screens.all { it.player?.isPlayingNow() == true } }
         key(BACK); until("left", 6000) { MultiActivity.active == null }; Repo.prefs.liveLayout = "list"
     }
     fun androidx.media3.exoplayer.ExoPlayer.isPlayingNow(): Boolean { var r = false; main { r = isPlaying }; return r }

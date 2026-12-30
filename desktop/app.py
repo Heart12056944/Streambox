@@ -732,7 +732,11 @@ class MultiPage(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
+        self.ask, self.asking = QWidget(), []
+        self.ask.setLayout(QVBoxLayout())
+        self.ask.hide()
         lay.addWidget(self.area, 1)
+        lay.addWidget(self.ask)
         lay.addWidget(self.under)
         lay.addWidget(self.bar)
 
@@ -809,6 +813,34 @@ class MultiPage(QWidget):
             self.show_places(new)
         if self.under.isVisible():
             self.guide.viewport().update()
+        self.ask_first()
+
+    def ask_first(self):
+        """Just before something queued takes over: keep watching, or switch now. No answer switches."""
+        now, want = time.time(), core.asks(self.places)
+        if [a[:2] for a in self.asking] != want:
+            while self.ask.layout().count():
+                old = self.ask.layout().takeAt(0).widget()
+                old.hide()
+                old.deleteLater()
+            self.asking = []
+            for i, n in want:
+                row, note = QWidget(), label("")
+                h = QHBoxLayout(row)
+                h.setContentsMargins(4, 0, 4, 0)
+                h.addWidget(note, 1)
+                h.addWidget(button("Keep watching", lambda i=i, n=n: self.answer(core.hold_place(self.places, i, n)), "red"))
+                h.addWidget(button("Switch now", lambda i=i, n=n: self.answer(core.take_place(self.places, i, n))))
+                self.ask.layout().addWidget(row)
+                self.asking.append((i, n, note))
+            self.ask.setVisible(bool(want))
+        by = self.app.by_id()
+        for i, n, note in self.asking:
+            note.setText(f"{n['title']} {'is about to start' if n['start'] > now else 'is on'}, {by.get(n['ch'], {}).get('name', '')}. Picture {i + 1} switches in {max(0, round(core.when(n) - now))} seconds. Keep watching asks again in 15 minutes.")
+
+    def answer(self, places):
+        self.show_places(places)
+        self.ask_first()
 
     def hear(self, k):
         """Clicking a picture gives it the sound, and makes it the one the guide changes."""
@@ -830,7 +862,7 @@ class MultiPage(QWidget):
         by = self.app.by_id()
         self.pick_note.setText(f"Choosing for picture {k + 1}. Click a channel to put it there, or right-click for more. Click another picture to change that one.")
         name = by.get(self.places[self.heard]["ch"], {}).get("name", "")
-        wait = [f"{clock(x['next']['start'])} {x['next']['title']} in picture {i + 1}{f' (+{len(x["more"])} queued)' if x.get('more') else ''}" for i, x in enumerate(self.places) if x["next"]]
+        wait = [f"{clock(core.when(x['next']))} {x['next']['title']} in picture {i + 1}{f' (+{len(x["more"])} queued)' if x.get('more') else ''}" for i, x in enumerate(self.places) if x["next"]]
         most, on = self.app.connections, sum(1 for x in self.places if x["ch"])
         self.text.setText("  ·  ".join(filter(None, [
             f"Your provider allows {most} connection{'s' if most > 1 else ''} at a time, so some pictures may not play." if most and most < on else "",
@@ -849,6 +881,9 @@ class MultiPage(QWidget):
         m.addAction("Change it from the guide", lambda: (self.hear(k), self.under.isVisible() or self.toggle_guide()))
         m.addAction("Queue a program for this picture", lambda: self.queue(k))
         if x["next"]:
+            on = [n for n in core.queue_of(x) if n["start"] <= time.time() < n["end"]]
+            if on:      # put off earlier
+                m.addAction(f"Switch to {on[-1]['title']}"[:80], lambda: self.answer(core.take_place(self.places, k, on[-1])))
             sub = m.addMenu(f"Queued ({len(core.queue_of(x))})")
             for n in core.queue_of(x):
                 sub.addAction(f"Remove  {clock(n['start'])}  {n['title']}"[:80], lambda n=n: self.unqueue(k, n))
@@ -898,6 +933,7 @@ class MultiPage(QWidget):
             s.deleteLater()
         self.screens, self.places, self.heard, self.at = [], [], 0, 0
         self.under.hide()
+        self.ask_first()
         self.guide_b.setText("Guide")
 
 

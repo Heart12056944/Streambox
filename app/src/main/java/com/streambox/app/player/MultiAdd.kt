@@ -1,6 +1,7 @@
 package com.streambox.app.player
 
 import android.app.Activity
+import android.view.Gravity
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -19,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -28,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogWindowProvider
 import com.streambox.app.Tv
 import com.streambox.app.data.Alerts
 import com.streambox.app.data.Category
@@ -62,7 +65,18 @@ import kotlinx.serialization.Serializable
 
 /** A programme that takes over a place in multiscreen when it starts. */
 @Serializable
-data class NextShow(val channel: Preset, val title: String, val start: Long, val end: Long)
+data class NextShow(
+    val channel: Preset, val title: String, val start: Long, val end: Long,
+    /** Put off until then with "Keep watching". */
+    val hold: Long = 0,
+) {
+    /** When it takes over. */
+    val at get() = maxOf(start, hold)
+}
+
+/** How long before a switch it asks, and how long "Keep watching" puts it off, in seconds. */
+const val ASK_BEFORE = 30L
+const val HOLD_FOR = 15 * 60L
 
 /** What multiscreen is showing: 2 to 4 places, some maybe empty. [big] is the one drawn larger, if any. */
 @Serializable
@@ -107,15 +121,32 @@ data class MultiSetup(
 
     fun unqueue(i: Int, show: NextShow) = withQueues(channels.indices.map { k -> if (k == i) queue(k) - show else queue(k) })
 
+    /** What's about to take over from something that's showing, with its place. */
+    fun asks(now: Long = nowSec()): List<Pair<Int, NextShow>> = channels.indices.mapNotNull { i ->
+        if (channels[i] == null) return@mapNotNull null
+        queue(i).lastOrNull { n -> now in (n.at - ASK_BEFORE) until n.at && n.end > now && channels.none { it?.id == n.channel.id } }?.let { i to it }
+    }
+
+    /** Keeps what's showing, and asks again later while [show] is still on. */
+    fun hold(i: Int, show: NextShow, now: Long = nowSec()): MultiSetup {
+        val until = minOf(maxOf(now, show.start) + HOLD_FOR, show.end)
+        return withQueues(channels.indices.map { k -> queue(k).map { if (k == i && it == show) it.copy(hold = until) else it } })
+    }
+
+    /** Switches to [show] without waiting. */
+    fun take(i: Int, show: NextShow): MultiSetup =
+        put(i, show.channel, null).let { r -> r.withQueues(r.channels.indices.map { k -> if (k == i) r.queue(k).filter { it.start > show.start } else r.queue(k) }) }
+
     /** Switches places whose next programme has started, and forgets any that are already over. */
     fun due(now: Long = nowSec()): MultiSetup {
-        if (next.none { it != null && it.start <= now }) return this
+        if (channels.indices.none { i -> queue(i).any { it.at <= now } }) return this
         val c = channels.toMutableList()
         val s = MutableList(c.size) { since.getOrElse(it) { 0L } }
         val q = c.indices.map { i ->
-            val (started, waiting) = queue(i).partition { it.start <= now }
-            started.lastOrNull { it.end > now }?.let { n -> if (c.none { it?.id == n.channel.id }) { c[i] = n.channel; s[i] = System.currentTimeMillis() } }
-            waiting
+            val (started, waiting) = queue(i).partition { it.at <= now }
+            val n = started.lastOrNull { it.end > now }
+            n?.let { if (c.none { it?.id == n.channel.id }) { c[i] = n.channel; s[i] = System.currentTimeMillis() } }
+            waiting.filter { n == null || it.start > n.start } // no going back to an earlier one that was put off
         }
         return copy(channels = c, since = s).withQueues(q)
     }
@@ -329,9 +360,38 @@ fun MultiGuide(c: MultiController, target: Int, compact: Boolean, modifier: Modi
 fun QueueDialog(c: MultiController, i: Int, onAdd: () -> Unit, onDismiss: () -> Unit) {
     val s = c.screens.getOrNull(i) ?: return
     MenuDialog("Queue for place ${i + 1}", onDismiss) {
-        Text(if (s.queue.isEmpty()) "Nothing queued. Add a program and this place switches to it when it starts." else "This place switches when each one starts, while multiscreen is open. Choose one to take it off.",
+        Text(if (s.queue.isEmpty()) "Nothing queued. Add a program and this place switches to it when it starts." else "It asks just before each one starts, then switches unless you choose Keep watching. Multiscreen has to be open. Choose one to take it off.",
             color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
         MenuLine("+  Add a program", Pal.Blue, first = true) { onAdd() }
-        s.queue.forEach { x -> MenuLine("✕  ${whenLabel(x.start)}  ${x.title} · ${x.channel.name}") { c.unqueue(i, x) } }
+        s.queue.forEach { x -> MenuLine("✕  ${whenLabel(x.start)}  ${x.title} · ${x.channel.name}" + if (x.hold > 0) " (put off to ${fmtTime(x.at)})" else "") { c.unqueue(i, x) } }
+    }
+}
+
+/**
+ * Shown just before a queued programme takes over. With no answer it switches by itself; closing this only
+ * hides the question.
+ */
+@Composable
+fun SwitchDialog(c: MultiController, asks: List<Pair<Int, NextShow>>, now: Long, onDismiss: () -> Unit) {
+    val mem = rememberFocusMemory()
+    Dialog(onDismissRequest = onDismiss) {
+        (LocalView.current.parent as? DialogWindowProvider)?.window?.let { w ->
+            SideEffect { w.setGravity(Gravity.BOTTOM); w.setDimAmount(0f) } // the game stays in view
+        }
+        Surface(shape = RoundedCornerShape(16.dp), color = Color(0xF01C1C1C), modifier = Modifier.padding(bottom = 12.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                asks.forEachIndexed { k, (i, x) ->
+                    if (k > 0) Spacer(Modifier.height(10.dp))
+                    Text("${x.title} ${if (x.start > now) "is about to start" else "is on"}, ${x.channel.name}", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text("Place ${i + 1} switches in ${(x.at - now).coerceAtLeast(0)} seconds. It's showing ${c.screens.getOrNull(i)?.channel?.name.orEmpty()}.", color = Pal.Blue, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Row(Modifier.padding(top = 6.dp)) {
+                        Button(onClick = { c.hold(i, x) }, colors = ButtonDefaults.buttonColors(containerColor = Pal.Red, contentColor = Color.White), modifier = Modifier.tvFocus(mem, "keep$i", first = k == 0)) { Text("Keep watching") }
+                        Spacer(Modifier.width(10.dp))
+                        OutlinedButton(onClick = { c.take(i, x) }) { Text("Switch now", color = Color.White) }
+                    }
+                }
+                Text("Keep watching asks again in 15 minutes.", color = Pal.Muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+            }
+        }
     }
 }

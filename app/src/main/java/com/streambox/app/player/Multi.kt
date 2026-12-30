@@ -115,7 +115,7 @@ class Screen(val key: Int, channel: Preset?) {
     var buffering by mutableStateOf(false)
     /** What takes this place over later, soonest first. */
     var queue by mutableStateOf<List<NextShow>>(emptyList())
-    val next get() = queue.firstOrNull()
+    val next get() = queue.minByOrNull { it.at }
     var since = 0L
     val used get() = channel != null || next != null
 }
@@ -181,7 +181,12 @@ class MultiController(private val ctx: Context, val pid: String, setup: MultiSet
     }
 
     /** Switches any place whose programme has started. */
-    fun due() { val now = nowSec(); if (screens.any { s -> s.next.let { it != null && it.start <= now } }) become(setup.due(now)) }
+    fun due() { val now = nowSec(); if (screens.any { s -> s.queue.any { it.at <= now } }) become(setup.due(now)) }
+    fun hold(i: Int, show: NextShow) = become(setup.hold(i, show))
+    fun take(i: Int, show: NextShow) {
+        become(setup.take(i, show))
+        Repo.prefs.addRecent(pid, RecentItem("live", show.channel.id, show.channel.name, show.channel.icon))
+    }
 
     fun start() { running = true; screens.forEach { open(it) }; save() }
     fun stop() { running = false; screens.forEach { close(it) } }
@@ -343,7 +348,11 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
     var guide by remember { mutableStateOf(false) }
     var target by remember { mutableIntStateOf(c.sound) } // the place the guide changes
     val back = remember { FocusRequester() }
-    LaunchedEffect(Unit) { while (true) { c.due(); delay(2000) } }
+    var now by remember { mutableLongStateOf(nowSec()) }
+    var hidden by remember { mutableStateOf(emptyList<NextShow>()) } // questions closed without an answer
+    LaunchedEffect(Unit) { while (true) { c.due(); now = nowSec(); delay(1000) } }
+    val asks = c.setup.asks(now).filter { it.second !in hidden }
+    if (asks.isNotEmpty()) SwitchDialog(c, asks, now) { hidden = hidden + asks.map { it.second } }
     LaunchedEffect(guide) { if (!guide && Tv.on) { withFrameNanos { }; runCatching { back.requestFocus() } } }
     LaunchedEffect(poke, c.screens.map { it.channel }) { names = true; delay(5000); names = false }
     val mem = rememberFocusMemory()
@@ -414,10 +423,11 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onFull: (Int) 
             title = { Text(s.channel?.name ?: s.next?.title ?: "Screen ${i + 1}", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
                 Column {
-                    s.next?.let { x -> Text("Next, at ${fmtTime(x.start)}: ${x.title} on ${x.channel.name}", color = Pal.Blue, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 6.dp)) }
+                    s.next?.let { x -> Text("Next, at ${fmtTime(x.at)}: ${x.title} on ${x.channel.name}", color = Pal.Blue, fontSize = 14.sp, modifier = Modifier.padding(horizontal = 6.dp)) }
                     if (i != c.sound && s.channel != null) MenuRow("Listen to this one") { pick { c.hear(i) } }
                     if (s.channel != null) MenuRow("Watch full screen", Modifier.tvFocus(rows, "full", first = true)) { pick { onFull(i) } }
                     MenuRow("TV guide", Modifier.tvFocus(rows, "guide", first = s.channel == null)) { pick { target = i; guide = true } }
+                    s.queue.lastOrNull { it.start <= now && it.end > now }?.let { x -> MenuRow("Switch to ${x.title}") { pick { c.take(i, x) } } } // put off earlier
                     MenuRow(if (s.queue.isEmpty()) "Queue a program for this place" else "Queue (${s.queue.size})") { pick { if (s.queue.isEmpty()) queueing = i else queue = i } }
                     MenuRow("Choose channels") { pick(onChoose) }
                     MenuRow("Swap just this channel") { pick { picking = i } }
@@ -498,7 +508,7 @@ private fun Tile(s: Screen, heard: Boolean, names: Boolean, chosen: Boolean, mod
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (heard) { Icon(Icons.AutoMirrored.Filled.VolumeUp, null, tint = Pal.Blue, modifier = Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)) }
-            Text(label + (s.next?.let { " · next ${fmtTime(it.start)} ${it.title}" + if (s.queue.size > 1) " +${s.queue.size - 1}" else "" } ?: ""), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(label + (s.next?.let { " · next ${fmtTime(it.at)} ${it.title}" + if (s.queue.size > 1) " +${s.queue.size - 1}" else "" } ?: ""), color = Color.White, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (chosen || focused && Tv.on) Box(Modifier.matchParentSize().border(3.dp, Pal.Yellow))
         else if (heard && names && s.channel != null) Box(Modifier.matchParentSize().border(1.dp, Pal.Blue))

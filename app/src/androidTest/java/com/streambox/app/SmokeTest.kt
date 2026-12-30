@@ -223,6 +223,12 @@ class SmokeTest {
         qd = qd.due(100); assertEquals("8", qd.channels[1]!!.id); assertEquals(listOf(g2, g3), qd.queue(1)); qd = qd.due(200).due(300); assertEquals("7", qd.channels[1]!!.id); assertTrue(qd.queue(1).isEmpty()); assertEquals("5", qd.channels[0]!!.id)
         assertEquals(1, kotlinx.serialization.json.Json.decodeFromString(MultiSetup.serializer(), """{"channels":[null,null],"next":[{"channel":{"id":"1","name":"A"},"title":"T","start":5,"end":9},null]}""").queue(0).size)
         assertEquals(1, MultiSetup().put(0, a, NextShow(a, "Game", 100, 200), 1).free())
+        // Asking first: only where something is showing, put off, asked again, taken early, and never back to an older one
+        val long = NextShow(Preset("8", "H"), "Long", 10_000, 20_000); val after = NextShow(Preset("9", "I"), "After", 10_600, 20_000); var o = s.put(1, long.channel, long).put(1, after.channel, after)
+        assertTrue(o.asks(9_969).isEmpty()); assertEquals(listOf(1 to long), o.asks(9_970)); assertTrue(o.asks(10_000).isEmpty()); assertTrue(MultiSetup().put(0, a, long).asks(9_980).isEmpty())
+        val h = o.hold(1, long, 9_980); assertEquals(h, h.due(10_000)); assertEquals("2", h.due(10_000).channels[1]!!.id); assertEquals("After", h.asks(10_580)[0].second.title)
+        h.due(10_600).let { assertEquals("9", it.channels[1]!!.id); assertTrue(it.queue(1).isEmpty()) }; o = h.unqueue(1, after); assertEquals(1, o.asks(10_880).size); assertEquals("8", o.due(10_900).channels[1]!!.id)
+        assertEquals("2", s.put(1, g1.channel, g1).hold(1, g1, 80).due(200).channels[1]!!.id); h.take(1, h.queue(1)[0]).let { assertEquals("8", it.channels[1]!!.id); assertEquals(listOf(after), it.queue(1)) }
         Repo.prefs.saveMulti("t1", MultiSetup()); Repo.prefs.setMultiCategory("t1", "1"); Repo.prefs.liveLayout = "guide"
         home(); tap("LIVE TV"); tap("Multiscreen"); see("Tick 2 to 4 channels"); tapExact("Programs"); see("Type a team"); type("world juniors"); see("On now"); shot("60_programs")
         val rows = d.findObjects(By.textContains("World Junior")); assertTrue("several channels", rows.size > 1); rows[0].click(); Thread.sleep(300); d.findObjects(By.textContains("World Junior"))[1].click(); tapExact("Watch 2")
@@ -241,6 +247,9 @@ class SmokeTest {
         desc(c.screens[0].channel!!.name)!!.longClick(); tap("Queue a program for this place"); see("Queue a program"); type("world juniors"); see("World Junior"); Thread.sleep(500); shot("64_queue_search"); d.findObjects(By.textContains("World Junior"))[0].click(); until("queued", 5000) { c.screens[0].queue.size == 1 }
         see("Queue for place 1"); tap("Add a program"); see("Queue a program"); type("canucks"); see("Vancouver Canucks"); Thread.sleep(500); d.findObjects(By.textContains("Vancouver Canucks"))[2].click(); until("two queued", 5000) { c.screens[0].queue.size == 2 }; see("Queue for place 1"); shot("65_queue")
         assertTrue(c.screens[0].queue.all { it.start > nowSec() }); assertEquals(2, Repo.prefs.multi("t1")!!.queue(0).size); d.findObjects(By.textContains("✕"))[0].click(); until("one taken off", 4000) { c.screens[0].queue.size == 1 }; tapExact("Close"); Thread.sleep(600)
+        // It asks before switching
+        inst.runOnMainSync { c.put(0, Preset("7", "Hockey Channel 7"), NextShow(Preset("7", "Hockey Channel 7"), "Overtime test", nowSec() + 25, nowSec() + 3000)) }; val was = c.screens[0].channel!!.id
+        see("Overtime test is about to start"); shot("66_ask"); tapExact("Keep watching"); until("put off", 5000) { c.screens[0].queue.any { it.title == "Overtime test" && it.hold > 0 } }; gone("is about to start"); assertEquals(was, c.screens[0].channel!!.id); Thread.sleep(500)
         assertNotNull(MultiActivity.active); d.pressBack(); until("stopped", 6000) { MultiActivity.active == null }
         tap("Sports"); see("Jump to now"); see("The Office"); Thread.sleep(500); d.findObjects(By.textContains("The Office")).first { it.visibleBounds.height() > 5 }.longClick(); tap("Add to multiscreen"); see("Where should it go?"); d.pressBack(); Repo.prefs.liveLayout = "list"
     }

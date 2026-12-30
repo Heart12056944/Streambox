@@ -229,17 +229,47 @@ def put_place(places, i, ch, show=None, at=None):
     return out
 
 
+ASK_BEFORE, HOLD_FOR = 30, 15 * 60      # seconds: when to ask before a switch, and how long "Keep watching" puts it off
+
+
+def when(n):
+    """When something queued takes over: its start, or later if it was put off."""
+    return max(n["start"], n.get("hold", 0))
+
+
+def asks(places, now=None):
+    """What's about to take over from something that's showing, as (place, programme)."""
+    now, showing, out = now or time.time(), {x["ch"] for x in places}, []
+    for i, x in enumerate(places):
+        n = [n for n in queue_of(x) if when(n) - ASK_BEFORE <= now < when(n) and n["end"] > now and n["ch"] not in showing]
+        if x["ch"] and n:
+            out.append((i, n[-1]))
+    return out
+
+
+def hold_place(places, i, n, now=None):
+    """Keeps what's showing, and asks again later while the programme is still on."""
+    until = min(max(now or time.time(), n["start"]) + HOLD_FOR, n["end"])
+    return [with_queue(x, [{**q, "hold": until} if q == n else q for q in queue_of(x)]) if k == i else x for k, x in enumerate(places)]
+
+
+def take_place(places, i, n):
+    """Switches to something queued without waiting."""
+    return [with_queue(x, [q for q in queue_of(x) if q["start"] > n["start"]]) if k == i else x for k, x in enumerate(put_place(places, i, n["ch"]))]
+
+
 def due_places(places, now=None):
     """Switches places whose next programme has started, and forgets any that are already over."""
     now, out = now or time.time(), [dict(x) for x in places]
-    if not any(x["next"] and x["next"]["start"] <= now for x in places):
+    if not any(when(n) <= now for x in places for n in queue_of(x)):
         return places
     for i, x in enumerate(out):
         q = queue_of(x)
-        started = [n for n in q if n["start"] <= now < n["end"]]
+        started = [n for n in q if when(n) <= now < n["end"]]
         if started and all(o["ch"] != started[-1]["ch"] for o in out):
             x.update(ch=started[-1]["ch"], since=time.time())
-        out[i] = with_queue(x, [n for n in q if n["start"] > now])
+        # no going back to an earlier one that was put off
+        out[i] = with_queue(x, [n for n in q if when(n) > now and not (started and n["start"] <= started[-1]["start"])])
     return [x for x in out if x["ch"] or x["next"]]
 
 
