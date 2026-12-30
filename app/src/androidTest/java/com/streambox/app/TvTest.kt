@@ -345,7 +345,7 @@ class TvTest {
 
     @Test fun i_settings_profiles() {
         home(); ok("Settings"); go("24-hour clock"); val b = Repo.prefs.use24h; key(OK); until("clock switched", 3000) { Repo.prefs.use24h != b }; key(OK)
-        key(DOWN, 6); assertTrue("update button", on("How to update") || on("Check for updates")); shot("t34_settings_bottom"); key(BACK); ok("Profiles"); see("Test TV"); shot("t35_profiles"); ok("Type it in"); see("Server"); shot("t36_edit")
+        key(DOWN, 7); assertTrue("update button", on("How to update") || on("Check for updates")); shot("t34_settings_bottom"); key(BACK); ok("Profiles"); see("Test TV"); shot("t35_profiles"); ok("Type it in"); see("Server"); shot("t36_edit")
         key(BACK); if (d.findObject(By.textContains("Server")) != null) key(BACK); see("Test TV")
         home(); ok("More"); see("Account info"); ok("Account info"); see("Connections"); shot("t37_account"); key(BACK); gone("Connections:"); ok("Replay"); see("No catch-up")
     }

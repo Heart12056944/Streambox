@@ -5,6 +5,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sys
 import tempfile
 import threading
@@ -193,6 +194,13 @@ def places_from(saved):
     if isinstance(saved, list):
         saved = {"places": [{"ch": c} for c in saved]}
     return [{"ch": x.get("ch"), "next": x.get("next"), "more": x.get("more") or [], "since": x.get("since", 0)} for x in (saved or {}).get("places", [])][:MOST]
+
+
+def swap_places(places, a, b):
+    """Two pictures trade places, each with its queue."""
+    out = list(places)
+    out[a], out[b] = out[b], out[a]
+    return out
 
 
 def free_place(places):
@@ -488,7 +496,9 @@ class Relay:
 
     def drop(self, key):
         if key in self.items:
-            self.items.pop(key)[2]["stop"] = True
+            state = self.items.pop(key)[2]
+            state["stop"] = True
+            hang_up(state.get("open"))
 
     def error(self, key):
         return self.items[key][2]["error"] if key in self.items else ""
@@ -516,7 +526,7 @@ class Relay:
         h.end_headers()
         self.live.add(url)
         try:
-            for piece in live_pieces(url, lambda: state["stop"], lambda e: state.update(error=e)):
+            for piece in live_pieces(url, lambda: state["stop"], lambda e: state.update(error=e), lambda r: state.update(open=r)):
                 for t in list(self.taps.get(url, [])):
                     t(piece)
                 h.wfile.write(piece)
@@ -524,13 +534,22 @@ class Relay:
             self.live.discard(url)
 
 
-def live_pieces(url, stopped, trouble=lambda e: None):
+def hang_up(r):
+    """Closes a connection straight away, even while something is waiting to read from it."""
+    try:
+        r.fp.raw._sock.shutdown(socket.SHUT_RDWR)
+    except (AttributeError, OSError):
+        pass    # already closed
+
+
+def live_pieces(url, stopped, trouble=lambda e: None, opened=lambda r: None):
     """Endless pieces of a live channel, in whole 188-byte packets, reconnecting as needed."""
     fails, hls, last = 0, False, -1
     while not stopped() and fails < 12:
         try:
             if not hls:
                 with fetch(url, 20) as r:
+                    opened(r)
                     left, first = b"", True
                     while not stopped():
                         d = r.read1(64 * 1024)

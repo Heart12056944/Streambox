@@ -428,10 +428,12 @@ private fun MultiScreen(c: MultiController, onChoose: () -> Unit, onKill: () -> 
                         .focusProperties { canFocus = full < 0 || i == full }
                         .then(if (i == at) Modifier.focusRequester(back) else Modifier)
                         .tvFocus(mem, "${s.key}", first = i == c.sound).multiKeys { fill(null); target = i; guide = true }
-                        .then(if (Tv.on && !guide && full < 0 && swap == null && r.y + r.h >= maxHeight.value - 1f) Modifier.onPreviewKeyEvent { e -> // nothing further down but the guide
-                            if (e.nativeKeyEvent.keyCode != android.view.KeyEvent.KEYCODE_DPAD_DOWN) false
+                        // Always here, whatever it does: adding or taking away a modifier would lose the remote's place
+                        .onPreviewKeyEvent { e ->
+                            val lowest = Tv.on && !guide && full < 0 && swap == null && r.y + r.h >= maxHeight.value - 1f // nothing further down but the guide
+                            if (!lowest || e.nativeKeyEvent.keyCode != android.view.KeyEvent.KEYCODE_DPAD_DOWN) false
                             else { if (e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_DOWN) { target = i; guide = true }; true }
-                        } else Modifier)
+                        }
                         .remoteLongPress({ if (s.used) menu = i else onChoose() }, menu = true),
                     onFocus = { poke++; target = i },
                     onLong = { if (s.used) menu = i else onChoose() },

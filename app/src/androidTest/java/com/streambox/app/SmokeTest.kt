@@ -236,7 +236,7 @@ class SmokeTest {
         until("open") { MultiActivity.active?.screens?.count { it.used } == 2 }; val c = MultiActivity.active!!
         fun playing(): Int { var r = 0; inst.runOnMainSync { r = c.screens.count { it.player?.isPlaying == true } }; return r }
         until("playing") { playing() >= 1 }; Thread.sleep(500)
-        repeat(4) { if (d.findObject(By.text("Guide")) == null) { d.click(d.displayWidth / 2, d.displayHeight / 4); Thread.sleep(500); if (d.findObject(By.text("Close")) != null) d.pressBack(); Thread.sleep(300) } }
+        repeat(4) { if (d.findObject(By.text("Guide")) == null) { d.click(d.displayWidth / 2, d.displayHeight / 4); Thread.sleep(1200); if (d.findObject(By.text("Close")) != null) d.pressBack(); Thread.sleep(500) } }
         tapExact("Guide"); see("Choosing for place"); see("Hockey Channel 1"); Thread.sleep(1000); shot("61_multi_guide")
         val at = 1; desc(c.screens[1].channel!!.name)!!.click(); until("sound moves with it", 5000) { c.sound == 1 }; Thread.sleep(500)
         val to = listOf("3", "1", "2").first { id -> c.screens.none { it.channel?.id == id } } // one that's only in the guide, not on a picture

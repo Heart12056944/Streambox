@@ -510,7 +510,7 @@ class PlayerPage(QWidget):
         super().__init__()
         self.app, self.queue, self.at = app, [], 0
         self.screen = Screen(app)
-        self.screen.double.connect(app.toggle_full)
+        self.screen.double.connect(lambda: app.small.back() if app.small.page else app.toggle_full())
         self.screen.menu.connect(lambda at: self.item and self.item["kind"] == "live" and app.channel_menu(self.item["ch"], at))
         self.screen.ended.connect(self.next)
         self.name, self.sub = QLabel(""), label("", "muted")
@@ -551,7 +551,7 @@ class PlayerPage(QWidget):
         b.addLayout(t)
         c.addStretch(1)
         self.bar.setStyleSheet("QPushButton { padding: 9px 10px } QPushButton:focus { padding: 7px 8px }")  # has to fit a small laptop
-        for w in (self.up, self.down, self.last_b, self.pause, self.rec, self.heart, self.multi, self.tracks, self.vol, self.full, button("Close", app.close_player)):
+        for w in (self.up, self.down, self.last_b, self.pause, self.rec, self.heart, self.multi, self.tracks, self.vol, self.full, button("Close", app.leave_player), button("■ Stop", app.close_player, "red")):
             c.addWidget(w)
             w.setFocusPolicy(Qt.TabFocus)
         b.addLayout(c)
@@ -731,9 +731,11 @@ class MultiPage(QWidget):
         b.addWidget(self.all_b)
         self.guide_b = button("Guide", self.toggle_guide)
         b.addWidget(self.guide_b)
+        b.addWidget(button("⇄ Swap", self.swap_next))
         b.addWidget(button("Choose channels", lambda: app.pick_multi()))
         b.addWidget(button("Full screen", app.toggle_full))
-        b.addWidget(button("Close", app.close_player))
+        b.addWidget(button("Close", app.leave_player))
+        b.addWidget(button("■ Stop", app.close_player, "red"))
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
@@ -760,18 +762,20 @@ class MultiPage(QWidget):
         spot, now, used = self.heard, [], set()
         for x in places:
             s = next((s for o, s in old if x["ch"] and o["ch"] == x["ch"] and id(s) not in used), None)
-            if not s:
-                s = self.new_screen()
-                if x["ch"] in by:
-                    s.open(self.app.live_item(by[x["ch"]]))
             used.add(id(s))
             now.append(s)
+        # Close what's leaving before opening anything, so a switch never takes an extra connection
         for _, s in old:
             if id(s) not in used:
                 s.stop()
                 self.grid.removeWidget(s)
                 s.hide()
                 s.deleteLater()
+        for k, x in enumerate(places):
+            if not now[k]:
+                now[k] = self.new_screen()
+                if x["ch"] in by:
+                    now[k].open(self.app.live_item(by[x["ch"]]))
         self.places, self.screens = places, now
         self.app.save_places(places)
         self.lay_out()
@@ -781,7 +785,7 @@ class MultiPage(QWidget):
         s = Screen(self.app)
         s.setAttribute(Qt.WA_StyledBackground)
         s.clicked.connect(lambda: s in self.screens and self.hear(self.screens.index(s)))
-        s.double.connect(lambda: s in self.screens and self.fill(None if s is self.big else s))
+        s.double.connect(lambda: s in self.screens and self.app.small.back() if self.app.small.page else self.fill(None if s is self.big else s))
         s.menu.connect(lambda at: s in self.screens and self.menu(self.screens.index(s), at))
         return s
 
@@ -829,6 +833,20 @@ class MultiPage(QWidget):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self.size_guide()
+
+    def swap(self, a, b):
+        self.places = core.swap_places(self.places, a, b)
+        self.screens[a], self.screens[b] = self.screens[b], self.screens[a]
+        self.app.save_places(self.places)
+        self.heard = {a: b, b: a}.get(self.heard, self.heard)
+        self.lay_out()
+        self.hear(self.heard)
+
+    def swap_next(self):
+        """The picture you're hearing trades places with the next one."""
+        if len(self.screens) > 1:
+            self.big = None
+            self.swap(self.heard, (self.heard + 1) % len(self.screens))
 
     def put(self, i, ch, show=None):
         self.show_places(core.put_place(self.places, i, ch, show))
@@ -918,7 +936,12 @@ class MultiPage(QWidget):
             for n in core.queue_of(x):
                 sub.addAction(f"Remove  {clock(n['start'])}  {n['title']}"[:80], lambda n=n: self.unqueue(k, n))
         if len(self.places) > 1:
+            by, sub = self.app.by_id(), m.addMenu("Swap places with")
+            for i, o in enumerate(self.places):
+                if i != k:
+                    sub.addAction(f"{i + 1}:  {by.get(o['ch'], {}).get('name') or (o['next'] or {}).get('title', '')}"[:80], lambda i=i: self.swap(k, i))
             m.addAction("Remove this picture", lambda: self.show_places([o for i, o in enumerate(self.places) if i != k]))
+        m.addAction("Stop all and disconnect", self.app.close_player)
         m.exec(at)
 
     def queue(self, k):
@@ -967,6 +990,93 @@ class MultiPage(QWidget):
         self.under.hide()
         self.ask_first()
         self.guide_b.setText("Guide")
+
+
+class Small(QWidget):
+    """What's playing, in a small window of its own that stays on top while you browse, or use another program."""
+
+    def __init__(self, app):
+        super().__init__(None, Qt.Window | Qt.WindowStaysOnTopHint)
+        self.app, self.page, self.sure = app, None, False
+        self.setWindowTitle("Streambox")
+        self.setWindowIcon(app.windowIcon())
+        self.setStyleSheet(app.styleSheet())
+        self.setObjectName("small")
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(0, 0, 0, 0)
+        self.lay.setSpacing(0)
+        self.name = QLabel("")
+        self.name.setMinimumWidth(40)
+        self.name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.swap = button("⇄", lambda: app.multi.swap_next())
+        self.swap.setToolTip("Swap pictures")
+        row = QHBoxLayout()
+        row.setContentsMargins(10, 6, 8, 6)
+        row.addWidget(self.name, 1)
+        row.addWidget(self.swap)
+        row.addWidget(button("Open", self.back))
+        row.addWidget(button("■ Stop", app.close_player, "red"))
+        self.lay.addLayout(row)
+        self.resize(app.store.get("small_w", 420), app.store.get("small_h", 290))
+
+    @staticmethod
+    def parts(page):
+        return [page.area, page.ask] if isinstance(page, MultiPage) else [page.screen]
+
+    def take(self, page):
+        """The pictures move over still playing."""
+        if isinstance(page, MultiPage):
+            if page.under.isVisibleTo(page):
+                page.toggle_guide()
+            page.fill(None)
+        self.page = page
+        for k, w in enumerate(self.parts(page)):
+            hidden = w.isHidden()
+            self.lay.insertWidget(k, w, 1 - k)
+            w.setVisible(not hidden)
+        self.swap.setVisible(isinstance(page, MultiPage))
+        self.title()
+        if self.app.store.get("small_x") is None:
+            at = self.app.screen().availableGeometry().bottomRight()
+            self.move(at.x() - self.width() - 24, at.y() - self.height() - 60)
+        else:
+            self.move(self.app.store.get("small_x"), self.app.store.get("small_y"))
+        self.show()
+
+    def title(self):
+        if isinstance(self.page, MultiPage):
+            c = self.page.chans
+            by = self.app.by_id()
+            first = by.get(self.page.places[self.page.heard]["ch"], {}).get("name", "") if self.page.places else ""
+            self.name.setText(first + (f" + {len(c) - 1} more" if len(c) > 1 else ""))
+        elif self.page and self.page.item:
+            self.name.setText(self.page.item["name"])
+
+    def give_back(self):
+        """Returns the pictures to their page in the main window."""
+        page, self.page = self.page, None
+        if page:
+            for k, w in enumerate(self.parts(page)):
+                hidden = w.isHidden()
+                page.layout().insertWidget(k, w, 1 - k)
+                w.setVisible(not hidden)
+            if self.isVisible():
+                for k, v in (("small_x", self.x()), ("small_y", self.y()), ("small_w", self.width()), ("small_h", self.height())):
+                    self.app.store.set(k, v)
+        self.hide()
+
+    def back(self):
+        page = self.page
+        if page:
+            self.app.show_player(page)
+            self.app.showNormal() if self.app.isMinimized() else None
+            self.app.raise_()
+            self.app.activateWindow()
+
+    def closeEvent(self, e):
+        if self.page:
+            self.app.close_player()     # the window's X stops it, like the Stop button
+        e.accept()
 
 
 # ---------- Dialogs ----------
@@ -1175,6 +1285,7 @@ class App(QMainWindow):
         self.update_b.hide()
         s.addWidget(self.update_b)
         self.player, self.multi = PlayerPage(self), MultiPage(self)
+        self.small = Small(self)
         self.pages.addWidget(self.player)
         self.pages.addWidget(self.multi)
         self.details = QWidget()
@@ -1260,10 +1371,12 @@ class App(QMainWindow):
 
     def go(self, key):
         if key == "multi":
+            if self.small.page is self.multi:
+                return self.small.back()
             if self.provider and self.pages.currentWidget() is not self.multi and self.fresh():
                 return self.open_multi(self.saved_places())
             return self.pick_multi()
-        self.close_player()
+        self.leave_player()
         for k, (b, page) in self.nav.items():
             b.setChecked(k == key)
         self.pages.setCurrentWidget(self.nav[key][1])
@@ -1278,9 +1391,22 @@ class App(QMainWindow):
             self.query.setFocus()
             self.query.selectAll()
 
-    def close_player(self):
+    def leave_player(self):
+        """Back to the lists. What's playing goes on in the small window, unless that's turned off."""
+        page = self.pages.currentWidget()
+        busy = bool(self.multi.places) if page is self.multi else bool(page is self.player and self.player.item and not self.player.screen.error)
+        if page not in (self.player, self.multi) or not busy or not self.store.get("small", True):
+            return None if self.small.page else self.close_player()
         if self.isFullScreen():
             self.toggle_full()
+        self.pages.setCurrentWidget(self.came_from)
+        self.small.take(page)
+
+    def close_player(self):
+        """Ends it and closes every connection."""
+        if self.isFullScreen():
+            self.toggle_full()
+        self.small.give_back()
         self.player.close()
         self.multi.close()
         if self.pages.currentWidget() in (self.player, self.multi):
@@ -1289,6 +1415,7 @@ class App(QMainWindow):
     def show_player(self, page):
         if self.pages.currentWidget() not in (self.player, self.multi):
             self.came_from = self.pages.currentWidget()
+        self.small.give_back()
         (self.multi if page is self.player else self.player).close()
         self.pages.setCurrentWidget(page)
         page.setFocus()
@@ -1349,7 +1476,7 @@ class App(QMainWindow):
         elif self.pages.currentWidget() is self.multi and self.multi.under.isVisible():
             self.multi.toggle_guide()
         elif self.pages.currentWidget() in (self.player, self.multi):
-            self.close_player()
+            self.leave_player()
         elif self.pages.currentWidget() is self.details:
             self.go(self.back_to)
 
@@ -1757,7 +1884,7 @@ class App(QMainWindow):
 
     def place_menu(self, m, ch, show):
         """Where to put it: an open place or the oldest, or one you choose."""
-        showing = self.pages.currentWidget() is self.multi and bool(self.multi.places)
+        showing = bool(self.multi.places) and self.multi in (self.pages.currentWidget(), self.small.page)
         soon = show if show and show[0] and show[0] > time.time() else None
         by, places = self.by_id(), self.multi.places if showing else self.saved_places()
 
@@ -1926,8 +2053,10 @@ class App(QMainWindow):
     def second(self):
         self.ticks += 1
         self.recorder.tick()
-        if self.pages.currentWidget() is self.multi and self.multi.places:
+        if self.multi.places and (self.pages.currentWidget() is self.multi or self.small.page is self.multi):
             self.multi.second()
+        if self.small.page:
+            self.small.title()
         if self.pages.currentWidget() is self.nav["rec"][1] and self.ticks % 2 == 0:
             self.fill_rec()
         g = self.guide
@@ -1973,6 +2102,10 @@ class App(QMainWindow):
             lay.addWidget(w)
         lay.addWidget(button("Add a login", self.login), 0, Qt.AlignLeft)
         lay.addWidget(button("Open a backup from the phone app", self.open_backup), 0, Qt.AlignLeft)
+        keep = QCheckBox("Keep playing in a small window when I go back to the lists")
+        keep.setChecked(self.store.get("small", True))
+        keep.toggled.connect(lambda v: self.store.set("small", v))
+        lay.addWidget(keep)
         lay.addWidget(label("On the phone: Settings > Save backup, then copy the file here. It brings your logins, favourites, categories and alerts.", "muted"))
         lay.addWidget(button("Reload channels and guide", lambda: self.provider and (self.providers.clear(), self.use(self.provider.p), self.load_guide(True))), 0, Qt.AlignLeft)
         auto = QCheckBox("Update automatically")
