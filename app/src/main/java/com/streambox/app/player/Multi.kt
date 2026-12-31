@@ -63,7 +63,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -256,12 +255,9 @@ class MultiController(ctx: Context, val pid: String, setup: MultiSetup) {
         val ch = s.channel ?: return
         val client = Repo.client(pid) ?: return
         if (!running || s.player != null) return
-        // Four full-size buffers wouldn't fit in a streaming stick's memory.
-        val load = DefaultLoadControl.Builder().setBufferDurationsMs(8_000, 20_000, 1_200, 2_500)
-            .setTargetBufferBytes(16 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false).build()
         val p = ExoPlayer.Builder(app, DefaultRenderersFactory(app).setEnableDecoderFallback(true))
-            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(s.calls).setUserAgent(USER_AGENT)))
-            .setLoadControl(load).build()
+            .setMediaSourceFactory(DefaultMediaSourceFactory(OkHttpDataSource.Factory(s.calls).setUserAgent(USER_AGENT)).setLoadErrorHandlingPolicy(Persistent()))
+            .setLoadControl(Patience.small()).build()
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) { s.buffering = state == Player.STATE_BUFFERING; if (state == Player.STATE_READY) s.error = null }
             override fun onIsPlayingChanged(on: Boolean) = updateWatching()
@@ -278,7 +274,7 @@ class MultiController(ctx: Context, val pid: String, setup: MultiSetup) {
         s.playing = true
         applySound()
         s.live = LiveShift(p, onFail = { code -> s.buffering = false; s.error = code?.let { httpProblem(it) } ?: NO_CONNECTION; updateWatching() }, onDirect = { u ->
-            p.setMediaItem(MediaItem.Builder().setUri(u).apply { if (u.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }.build())
+            p.setMediaItem(MediaItem.Builder().setUri(u).apply { if (u.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8) }.behindOnWeakWifi().build())
             p.prepare()
             p.playWhenReady = true
         }).also { it.play(url, disk = !Tv.on || full == s.key, share = MAX_SCREENS) } // four channels at once would wear out a stick's storage

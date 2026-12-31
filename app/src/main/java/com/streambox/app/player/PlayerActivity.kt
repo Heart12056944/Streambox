@@ -26,7 +26,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
-import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.streambox.app.Tv
@@ -69,18 +68,12 @@ class PlayerActivity : ComponentActivity() {
         }
 
         onBackPressedDispatcher.addCallback(this) { leave() }
-        val calls = StreamCalls(Repo.http)
+        val calls = StreamCalls(Repo.http.newBuilder().readTimeout(20, java.util.concurrent.TimeUnit.SECONDS).build())
         val httpFactory = OkHttpDataSource.Factory(calls).setUserAgent(USER_AGENT)
         val dataSource = DefaultDataSource.Factory(applicationContext, httpFactory) // also handles file:// for downloads
         player = going?.player ?: ExoPlayer.Builder(applicationContext)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource))
-            .setLoadControl(
-                DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
-                    // Streaming sticks have little memory to spare
-                    .apply { if (Tv.on) setTargetBufferBytes(48 * 1024 * 1024).setPrioritizeTimeOverSizeThresholds(false) }
-                    .build()
-            )
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSource).setLoadErrorHandlingPolicy(Persistent()))
+            .setLoadControl(Patience.full())
             .build()
 
         CastManager.init(this)

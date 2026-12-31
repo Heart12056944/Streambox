@@ -26,12 +26,14 @@ import okhttp3.Response
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 
 private const val PACKET = 188
 private const val SYNC: Byte = 0x47
 private const val CHUNK = PACKET * 11_000 // about 2 MB
 private const val IN_MEMORY = 3 * CHUNK
+private const val FURTHEST = 45_000L // behind the newest, and still called live
 
 /** A place in the saved stream: [time] on its own clock in ms, and where that is in the bytes. */
 class Mark(val time: Long, val at: Long, val key: Boolean)
@@ -39,13 +41,18 @@ class Mark(val time: Long, val at: Long, val key: Boolean)
 /**
  * Reads one live channel from the provider and keeps the last part of it, so that it can be paused and
  * rewound. This is the only connection for the channel: the player reads from here, however far back it is.
- * Pieces are kept on disk, or with [disk] off just the last few seconds in memory.
+ * Pieces are kept on disk, or with [disk] off just the last few seconds in memory. With [back] it begins that
+ * many ms before the newest, where the provider still has it, so that there's something in hand.
  */
-class LiveTap(private val http: OkHttpClient, private var url: String, private val dir: File, private val budget: Long, disk: Boolean, private val onFail: (code: Int?, unsupported: Boolean) -> Unit) {
+class LiveTap(http: OkHttpClient, private var url: String, private val dir: File, private val budget: Long, disk: Boolean, private val back: Long, private val onFail: (code: Int?, unsupported: Boolean) -> Unit) {
     private class Chunk(val start: Long) { var size = 0; @Volatile var mem: ByteArray? = null; @Volatile var file: File? = null }
     private class NotTs : IOException()
     private class Unsupported : IOException()
     private class Refused(val code: Int) : IOException()
+
+    // A channel sends all the time, so silence means the connection is gone. Some take a while to begin, though.
+    private val patient = http.newBuilder().connectTimeout(10, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+    private val quick = patient.newBuilder().readTimeout(8, TimeUnit.SECONDS).build()
 
     private val lock = Object()
     private val chunks = ArrayDeque<Chunk>()
@@ -115,18 +122,19 @@ class LiveTap(private val http: OkHttpClient, private var url: String, private v
             try { if (hls) pieces() else stream() } catch (e: NotTs) { hls = true; url = url.removeSuffix(".ts") + ".m3u8"; continue } catch (e: Unsupported) { fail(null, true); return } catch (e: Refused) {
                 if (before == 0L && e.code in 400..499) { fail(e.code, false); return }
                 if (fails >= 8) { fail(e.code, false); return }
+                playlist = null
             } catch (e: IOException) { }
             if (closed) return
             fails = if (end > before + PACKET * 1000) 0 else fails + 1
-            if (fails >= if (end == 0L) 3 else 12) { fail(null, false); return }
+            if (fails >= if (end == 0L) 3 else 20) { fail(null, false); return }
             synchronized(lock) { if (!closed) lock.wait((400L + 800 * fails).coerceAtMost(5000)) }
         }
     }
 
     private fun fail(code: Int?, unsupported: Boolean) { if (!closed) onFail(code, unsupported) }
 
-    private fun open(u: String): Response {
-        val c = http.newCall(Request.Builder().url(u).header("User-Agent", USER_AGENT).build())
+    private fun open(u: String, from: Long = 0): Response {
+        val c = (if (end == 0L) patient else quick).newCall(Request.Builder().url(u).header("User-Agent", USER_AGENT).apply { if (from > 0) header("Range", "bytes=$from-") }.build())
         call = c
         if (closed) c.cancel()
         val r = c.execute()
@@ -148,36 +156,104 @@ class LiveTap(private val http: OkHttpClient, private var url: String, private v
 
     private var playlist: String? = null
     private var last = -1L
+    private var half = -1L; private var done = 0L // the piece that's partly here, and how many of its bytes
+    private var qualities: List<Pair<Long, String>> = emptyList(); private var pick = 0 // bits a second and address, lowest first
+    private var slow = 0; private var fast = 0; private var changed = 0L
 
     /** For channels sent in short pieces: fetch each new one as it's listed. */
     private fun pieces() {
-        while (!closed) {
+        again@ while (!closed) {
             val (base, text) = open(playlist ?: url).use { it.request.url to it.body!!.string() }
             val lines = text.lines().map { it.trim() }
             if (lines.any { it.startsWith("#EXT-X-STREAM-INF") }) {
-                val best = lines.indices.filter { lines[it].startsWith("#EXT-X-STREAM-INF") }.maxBy { Regex("BANDWIDTH=(\\d+)").find(lines[it])?.groupValues?.get(1)?.toLong() ?: 0 }
-                playlist = base.resolve(lines.getOrNull(best + 1) ?: throw Unsupported())?.toString() ?: throw Unsupported()
+                if (lines.any { it.startsWith("#EXT-X-MEDIA:") && "TYPE=AUDIO" in it && "URI=" in it }) throw Unsupported() // its sound comes separately
+                val all = lines.indices.filter { lines[it].startsWith("#EXT-X-STREAM-INF") && it < lines.lastIndex }
+                qualities = all.filter { i -> "RESOLUTION=" in lines[i] || all.none { "RESOLUTION=" in lines[it] } } // not the ones with only sound
+                    .mapNotNull { i -> base.resolve(lines[i + 1])?.let { (Regex("[:,]BANDWIDTH=(\\d+)").find(lines[i])?.groupValues?.get(1)?.toLong() ?: 0L) to it.toString() } }.sortedBy { it.first }
+                if (qualities.isEmpty()) throw Unsupported()
+                if (end == 0L) pick = when {
+                    speed > 0 -> qualities.indexOfLast { it.first * 5 / 4 < speed }.coerceAtLeast(0)
+                    back > 0 -> (qualities.size - 1) / 2
+                    else -> qualities.lastIndex
+                }
+                pick = pick.coerceAtMost(qualities.lastIndex)
+                playlist = qualities[pick].second
                 continue
             }
             if (lines.any { it.startsWith("#EXT-X-KEY") && "METHOD=NONE" !in it || it.startsWith("#EXT-X-MAP") }) throw Unsupported()
-            val urls = lines.filter { it.isNotEmpty() && !it.startsWith("#") }
+            val target = lines.firstOrNull { it.startsWith("#EXT-X-TARGETDURATION:") }?.substringAfter(':')?.toLongOrNull() ?: 6
+            val lengths = ArrayList<Long>(); var next = target * 1000
+            val urls = lines.filter { l ->
+                if (l.startsWith("#EXTINF:")) next = l.substringAfter(':').substringBefore(',').toDoubleOrNull()?.times(1000)?.toLong() ?: next
+                (l.isNotEmpty() && !l.startsWith("#")).also { if (it) lengths += next }
+            }
             if (urls.isEmpty()) throw IOException("empty playlist")
             val first = lines.firstOrNull { it.startsWith("#EXT-X-MEDIA-SEQUENCE:") }?.substringAfter(':')?.toLongOrNull() ?: 0
             val over = "#EXT-X-ENDLIST" in lines
             if (last >= first + urls.size) last = -1 // the channel restarted its count
-            if (last < 0) last = first + (if (over) 0 else (urls.size - 3).coerceAtLeast(0)) - 1
-            urls.forEachIndexed { i, u ->
-                if (closed || first + i <= last) return@forEachIndexed
-                open(base.resolve(u)?.toString() ?: return@forEachIndexed).use { r ->
-                    carry = 0
-                    val input = r.body!!.byteStream(); val b = ByteArray(PACKET * 400); var head = true
-                    while (true) { val n = input.read(b); if (n < 0) break; if (head && n > 0) { if (b[0] != 0x47.toByte()) throw Unsupported(); head = false }; feed(b, n) }
-                }
-                last = first + i
+            if (last < 0) {
+                var n = 0; var ms = 0L
+                while (n < urls.size && (n < 3 || ms < back)) ms += lengths[urls.size - ++n]
+                last = first + (if (over) 0 else urls.size - n) - 1
+                half = -1
             }
-            val target = lines.firstOrNull { it.startsWith("#EXT-X-TARGETDURATION:") }?.substringAfter(':')?.toLongOrNull() ?: 6
+            for ((i, u) in urls.withIndex()) {
+                if (closed) return
+                val number = first + i
+                if (number <= last) continue
+                val whole = half != number
+                val was = end; val t = System.currentTimeMillis()
+                piece(base.resolve(u)?.toString() ?: continue, number)
+                last = number; half = -1
+                if (whole && suits((end - was) * 8, (System.currentTimeMillis() - t).coerceAtLeast(1), lengths[i])) { cut(); continue@again }
+            }
             synchronized(lock) { if (!closed) lock.wait(target.coerceIn(2, 10) * 500) }
         }
+    }
+
+    /** One piece, or the rest of it if the connection went halfway through. */
+    private fun piece(u: String, number: Long) {
+        val had = if (half == number) done else 0L
+        half = number; done = had
+        val r = try { open(u, had) } catch (e: Refused) { if (e.code == 416 && had > 0) return else throw e }
+        r.use {
+            carry = 0
+            var skip = if (had > 0 && r.code != 206) had else 0L
+            val input = r.body!!.byteStream(); val b = ByteArray(PACKET * 400); var got = 0L
+            while (true) {
+                val n = input.read(b, 0, if (skip > 0) minOf(skip, b.size.toLong()).toInt() else b.size)
+                if (n < 0) break
+                if (skip > 0) { skip -= n; continue }
+                if (got == 0L && had == 0L && n > 0 && b[0] != SYNC) throw Unsupported()
+                feed(b, n)
+                got += n
+                done = had + got - carry
+            }
+        }
+    }
+
+    /** After each piece: whether to change to another quality, going by how long it took to come. */
+    private fun suits(bits: Long, took: Long, length: Long): Boolean {
+        val rate = bits * 1000 / took
+        speed = if (speed == 0L) rate else (speed + rate) / 2
+        if (qualities.size < 2) return false
+        slow = if (took * 10 > length * 9) slow + 1 else 0
+        fast = if (pick < qualities.lastIndex && rate > qualities[pick + 1].first * 3 / 2) fast + 1 else 0
+        val now = System.currentTimeMillis()
+        val to = when {
+            pick > 0 && (slow >= 2 || took * 2 > length * 3) -> qualities.indexOfLast { it.first * 5 / 4 < rate }.coerceIn(0, pick - 1)
+            fast >= 4 && now - changed > 20_000 -> pick + 1
+            else -> return false
+        }
+        pick = to; playlist = qualities[to].second; changed = now; slow = 0; fast = 0
+        return true
+    }
+
+    /** What comes next is a different kind of picture, which the player has to open afresh. */
+    private fun cut() = synchronized(lock) {
+        carry = 0; pid = -1
+        clock += 40; noted = clock
+        breaks += Mark(clock, end, false); marks += Mark(clock, end, true)
     }
 
     // ---------- Saving it ----------
@@ -272,6 +348,8 @@ class LiveTap(private val http: OkHttpClient, private var url: String, private v
     companion object {
         private val home by lazy { File(Repo.app.cacheDir, "live").also { it.deleteRecursively() } } // leftovers from last time
         fun folder() = home
+        /** How fast pieces have been coming lately, in bits a second; 0 until one has. */
+        @Volatile private var speed = 0L
         /** How much of a channel to keep: a good while on a phone, less on a stick with little storage. */
         fun room(): Long = minOf(if (Tv.on) 900_000_000L else 1_800_000_000L, (Repo.app.cacheDir.usableSpace - 300_000_000) / 2).coerceAtLeast(20_000_000)
     }
@@ -302,6 +380,8 @@ class LiveShift(private val player: ExoPlayer, private val onFail: (code: Int?) 
     private var lag = 0L
     /** You've paused or gone back since it was last live. Until then it's live, whatever the network does. */
     private var moved = false
+    private var disk = true
+    private val weak get() = Repo.prefs.weakWifi
 
     val on get() = tap != null
     /** Where the remote is skipping to; applied once you stop pressing. */
@@ -312,7 +392,7 @@ class LiveShift(private val player: ExoPlayer, private val onFail: (code: Int?) 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 val t = tap ?: return
-                if (state == Player.STATE_READY && lag == 0L) lag = (t.clock - at()).coerceIn(2_000, 20_000)
+                if (state == Player.STATE_READY && lag == 0L) lag = (t.clock - at()).coerceIn(2_000, FURTHEST)
                 if (state == Player.STATE_ENDED) { // a jump in the channel's clock, or a place that's no longer kept
                     val next = t.breakAfter(from.at)
                     if (next != null && next.time >= t.begin) open(next) else seek(t.begin)
@@ -325,15 +405,35 @@ class LiveShift(private val player: ExoPlayer, private val onFail: (code: Int?) 
         close()
         lag = 0
         moved = false
+        this.disk = disk
         var t: LiveTap? = null
-        t = LiveTap(Repo.http, url, LiveTap.folder(), LiveTap.room() / share, disk) { code, unsupported ->
+        t = LiveTap(Repo.http, url, LiveTap.folder(), LiveTap.room() / share, disk, back = if (!weak) 0 else if (disk) 30_000 else 12_000) { code, unsupported ->
             main.post { if (t === tap) { if (unsupported) { close(); onDirect(url) } else { player.stop(); close(); onFail(code) } } }
         }
         tap = t
         t.start()
         open(Mark(0, 0, true))
         player.playWhenReady = true
+        ease.postDelayed(easing, 2000)
     }
+
+    private val ease = Handler(Looper.getMainLooper())
+    private val easing = object : Runnable { override fun run() { easeBack(); ease.postDelayed(this, 2000) } }
+
+    /**
+     * On weak Wi-Fi: plays a touch slower, too little to notice, until there's enough saved ahead to ride out a
+     * dropout. Channels sent as they happen can't be fetched any further back, so this is the only way for them.
+     */
+    private fun easeBack() {
+        val t = tap ?: return
+        if (player.playbackState != Player.STATE_READY) return
+        val ahead = t.clock - at(); val enough = if (disk) 20_000 else 10_000
+        val slow = weak && !moved && ahead < enough - (if (player.playbackParameters.speed < 1f) 0 else 5_000)
+        setSpeed(if (slow) 0.95f else 1f)
+    }
+    private fun setSpeed(s: Float) { if (player.playbackParameters.speed != s) player.setPlaybackSpeed(s) }
+    /** How much of the channel is here beyond what's on screen, in ms. */
+    fun ahead() = tap?.let { it.clock - at() } ?: 0L
 
     /** With this on, there's more to rewind to. */
     fun toDisk(on: Boolean) { tap?.disk = on }
@@ -341,6 +441,8 @@ class LiveShift(private val player: ExoPlayer, private val onFail: (code: Int?) 
     fun close() {
         main.removeCallbacksAndMessages(null)
         target = null
+        ease.removeCallbacksAndMessages(null)
+        if (tap != null) setSpeed(1f)
         tap?.close()
         tap = null
     }
@@ -362,7 +464,7 @@ class LiveShift(private val player: ExoPlayer, private val onFail: (code: Int?) 
     fun behind(): Long {
         val t = tap ?: return 0
         if (!moved) {
-            if (lag > 0) lag = maxOf(lag, t.clock - at()).coerceAtMost(20_000) // channels in pieces come in bursts
+            if (lag > 0) lag = maxOf(lag, t.clock - at()).coerceAtMost(FURTHEST) // channels in pieces come in bursts
             return 0
         }
         return (live() - position()).let { if (it < 4_000) 0 else it }

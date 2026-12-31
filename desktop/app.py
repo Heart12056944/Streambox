@@ -386,6 +386,9 @@ class GuideGrid(QAbstractScrollArea):
 
 # ---------- Players ----------
 
+FURTHEST = 45_000    # ms behind the newest, and still called live
+
+
 class Screen(QWidget):
     """One picture, its sound, and its messages."""
     clicked = Signal()
@@ -419,6 +422,7 @@ class Screen(QWidget):
         self.note.hide()
         self.note.installEventFilter(self)
         self.link, self.at, self.was, self.lag, self.want, self.moved = "", 0, None, None, None, False
+        self.byte, self.saving, self.till, self.freezes, self.still, self.seen, self.ready = 0, 0, 0, [], 0, -1, False
         self.jump = QTimer(self, singleShot=True, interval=350)
         self.jump.timeout.connect(lambda: self.want is not None and self.go_to(self.want))
         self.watch = QTimer(self, interval=1000)
@@ -469,8 +473,9 @@ class Screen(QWidget):
         if self.item["kind"] == "file":
             self.key, src = None, QUrl.fromLocalFile(self.item["url"])
         else:
-            self.key, u = self.app.relay.add(self.item["url"], live)
+            self.key, u = self.app.relay.add(self.item["url"], live, 30 if self.weak else 0)
             self.link, self.at, self.was, self.lag, self.moved = u, 0, None, None, False
+            self.byte, self.saving, self.still, self.seen, self.ready = 0, 0, 0, -1, False
             src = QUrl(u)
         self.say("Loading…")
         self.player.setSource(src)
@@ -483,6 +488,50 @@ class Screen(QWidget):
     def saved(self):
         return self.app.relay.saved(self.key) if self.item and self.item["kind"] == "live" else None
 
+    @property
+    def weak(self):
+        return self.app.store.get("weak_wifi", False)
+
+    def ahead(self):
+        """How much of the channel is here beyond what's on screen, in ms."""
+        return self.saved.clock - self.at if self.saved else 0
+
+    def _smooth(self):
+        """
+        Once a second. After a freeze, waits until there's more to play than last time, so a poor connection gives
+        one longer wait rather than one short one after another.
+        """
+        v, now = self.saved, time.time()
+        if not v:
+            return
+        if self.saving:
+            if self.ahead() >= self.saving or now > self.till or v.closed:
+                self.saving, self.still = 0, 0
+                self.say("")
+                self.player.play()
+            else:
+                self.say(self.app.relay.error(self.key) or "Slow connection. Saving up a few seconds…")
+            return
+        if self.player.playbackState() != QMediaPlayer.PlayingState or self.want is not None or not self.at:
+            self.still = 0
+            return
+        self.still = self.still + 1 if self.at == self.seen else 0
+        self.seen = self.at
+        if self.still >= 2 and self.ahead() < 3000:
+            self.freezes = [t for t in self.freezes if now - t < 300] + [now]
+            steps = (8000, 15_000, 20_000) if self.weak else (3000, 6000, 10_000, 15_000)
+            self._save_up(steps[min(len(self.freezes), len(steps)) - 1])
+        elif self.weak and not self.ready and not self.moved:
+            # Channels sent as they happen can't be fetched from further back, so it has to wait a moment
+            self.ready = True
+            if self.ahead() < 8000:
+                self._save_up(12_000)
+
+    def _save_up(self, ms):
+        self.saving, self.till = ms, time.time() + 60
+        self.player.pause()
+        self.say("Slow connection. Saving up a few seconds…")
+
     def follow(self):
         """Keeps count of where the picture is. The player's own position can jump when the channel's clock does."""
         p, was = self.player.position(), self.was
@@ -491,7 +540,7 @@ class Screen(QWidget):
         if p > 0:
             self.was = p
             if self.lag is None and self.saved:     # how far behind the newest it runs normally, which counts as live
-                self.lag = min(20_000, max(2_000, self.saved.clock - self.at))
+                self.lag = min(FURTHEST, max(2_000, self.saved.clock - self.at))
 
     def newest(self):
         return max(self.saved.begin, self.saved.clock - (self.lag or 2_000)) if self.saved else 0
@@ -501,7 +550,7 @@ class Screen(QWidget):
         self.follow()
         if not self.moved:      # never paused or taken back: live, whatever the network does
             if self.lag and self.saved:
-                self.lag = min(20_000, max(self.lag, self.saved.clock - self.at))   # channels in pieces come in bursts
+                self.lag = min(FURTHEST, max(self.lag, self.saved.clock - self.at))   # channels in pieces come in bursts
             return 0
         d = self.newest() - (self.at if self.want is None else self.want)
         return d if d >= 4000 else 0
@@ -514,8 +563,14 @@ class Screen(QWidget):
         self.behind()
         self.moved = t < self.newest() - 500
         t0, at, _ = v.mark(min(max(t, v.begin), self.newest()))
-        paused = self.player.playbackState() == QMediaPlayer.PausedState
-        self.at, self.was = t0, None
+        self._show_from(t0, at)
+
+    def _show_from(self, t0, at):
+        paused = self.player.playbackState() == QMediaPlayer.PausedState and not self.saving
+        if self.saving:
+            self.saving = 0
+            self.say("")
+        self.at, self.was, self.byte, self.still = t0, None, at, 0
         self.player.setSource(QUrl(f"{self.link}?at={at}"))
         self.player.pause() if paused else self.player.play()
 
@@ -529,7 +584,10 @@ class Screen(QWidget):
 
     def toggle_live(self):
         self.follow()
-        if self.player.playbackState() == QMediaPlayer.PlayingState:
+        if self.saving:     # stays as it is, but because you said so
+            self.saving, self.moved = 0, True
+            self.say("")
+        elif self.player.playbackState() == QMediaPlayer.PlayingState:
             self.behind()
             self.moved = True
             self.player.pause()
@@ -553,7 +611,12 @@ class Screen(QWidget):
                 self.start_at = 0
         elif s == QMediaPlayer.EndOfMedia and self.item:
             if self.item["kind"] == "live":
-                self._trouble("the stream stopped")
+                cut = self.saved and self.saved.cut_after(self.byte)
+                if cut:     # another quality from here
+                    item = self.item
+                    QTimer.singleShot(0, lambda: self.item is item and self.saved and self._show_from(*cut))
+                else:
+                    self._trouble("the stream stopped")
             else:
                 self.ended.emit()
 
@@ -572,6 +635,7 @@ class Screen(QWidget):
     def _check(self):
         """The provider's own reason, while a channel is stuck loading."""
         self.follow()
+        self._smooth()
         if self.item and self.key and self.player.playbackState() != QMediaPlayer.StoppedState and self.note.isVisible():
             why = self.app.relay.error(self.key)
             if why:
@@ -586,6 +650,7 @@ class Screen(QWidget):
         self.watch.stop()
         self.jump.stop()
         self.want = None
+        self.saving = 0
         self.item = None
         if self.key:
             self.app.relay.drop(self.key)
@@ -2258,6 +2323,11 @@ class App(QMainWindow):
         keep.setChecked(self.store.get("small", True))
         keep.toggled.connect(lambda v: self.store.set("small", v))
         lay.addWidget(keep)
+        weak = QCheckBox("Weak Wi-Fi: play live channels up to about 30 seconds behind, so short dropouts don't freeze the picture")
+        weak.setToolTip("Goals come that much later, and alerts or messages may tell you first.")
+        weak.setChecked(self.store.get("weak_wifi", False))
+        weak.toggled.connect(lambda v: self.store.set("weak_wifi", v))
+        lay.addWidget(weak)
         lay.addWidget(label("On the phone: Settings > Save backup, then copy the file here. It brings your logins, favourites, categories and alerts.", "muted"))
         lay.addWidget(button("Reload channels and guide", lambda: self.provider and (self.providers.clear(), self.use(self.provider.p), self.load_guide(True))), 0, Qt.AlignLeft)
         auto = QCheckBox("Update automatically")

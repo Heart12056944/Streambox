@@ -414,6 +414,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("mini_player", true)
         set(v) = sp.edit().putBoolean("mini_player", v).apply()
 
+    /** Plays live channels further behind, so that short dropouts don't show. */
+    var weakWifi: Boolean
+        get() = sp.getBoolean("weak_wifi", false)
+        set(v) = sp.edit().putBoolean("weak_wifi", v).apply()
+
     // ---------- Updates ----------
 
     var lastUpdateCheck: Long

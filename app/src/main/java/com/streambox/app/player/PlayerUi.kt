@@ -353,6 +353,7 @@ class PlayerController(
     private fun playDirect(url: String, start: Long = 0) {
         val media = MediaItem.Builder().setUri(url).apply {
             if (url.contains(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
+            if (isLive) behindOnWeakWifi()
         }.build()
         if (start > 0) player.setMediaItem(media, start) else player.setMediaItem(media)
         player.prepare()

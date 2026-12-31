@@ -323,6 +323,20 @@ class TvTest {
         soon("7", "Third", 6); see("Third is about to start"); until("switched with no answer", 15000) { c.screens[0].channel?.id == "7" }; gone("Third is about"); Thread.sleep(800); assertNotNull("remote has something to be on", focus()); until("plays", 15000) { c.screens.all { it.player?.isPlayingNow() == true } }
         key(BACK); until("left", 6000) { MultiActivity.active == null }; Repo.prefs.liveLayout = "list"
     }
+    /** The Weak Wi-Fi switch, and four pictures with it on: a stick keeps those in memory only. */
+    @Test fun k_weak_wifi() {
+        fun get(path: String) = http("http://10.0.2.2:8765$path").second
+        fun num(f: () -> Long): Long { var r = 0L; main { r = f() }; return r }
+        val fmt = Repo.prefs.liveFormat; Repo.prefs.liveFormat = "m3u8"
+        try {
+            home(); ok("Settings"); go("Weak Wi-Fi"); shot("t97_weak_setting"); key(OK); until("on", 3000) { Repo.prefs.weakWifi }
+            home(); main { MultiActivity.open(Foreground.top!!, "t1", MultiSetup(listOf("1", "2").map { Preset(it, "Hockey Channel $it") })) }; until("two") { MultiActivity.active?.screens?.all { it.player?.isPlayingNow() == true } == true }; val m = MultiActivity.active!!
+            until("something in hand") { m.screens.all { x -> num { x.live!!.ahead() } > 9_000 } }; Thread.sleep(8000)
+            get("/weak?stall=6"); val a = m.screens.map { x -> num { x.live!!.position() } }; Thread.sleep(5500); val b = m.screens.map { x -> num { x.live!!.position() } }; println("WEAK TV moved ${b.zip(a).map { it.first - it.second }}"); assertTrue("rode it out", b.zip(a).all { it.first - it.second > 4000 }); shot("t98_weak_multi")
+            Thread.sleep(12000); assertTrue(m.screens.all { it.error == null && it.player?.isPlayingNow() == true })
+        } finally { get("/weak?stall=0"); Repo.prefs.weakWifi = false; Repo.prefs.liveFormat = fmt; key(BACK); Thread.sleep(500) }
+    }
+
     @Test fun k_live_rewind() {
         val FF = KeyEvent.KEYCODE_MEDIA_FAST_FORWARD; val RW = KeyEvent.KEYCODE_MEDIA_REWIND; val PP = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
         fun get(path: String) = http("http://10.0.2.2:8765$path").second

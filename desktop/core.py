@@ -1,6 +1,7 @@
 """Streambox for PC: everything that isn't the window. Provider, guide, search, storage, recording."""
 import base64
 import gzip
+import http.client
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import urllib.parse
 import urllib.request
 import uuid
 import xml.etree.ElementTree as ET
+from collections import deque
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -485,16 +487,17 @@ class Relay:
                     return self.send_error(404)
                 self.close_connection = True
                 try:
-                    relay.stream(self, it[0], it[2], int(at or 0)) if it[1] else relay.file(self, it[0])
+                    relay.stream(self, it[0], it[2], int(at or 0)) if it[1] else relay.file(self, it[0], it[2])
                 except (ConnectionError, TimeoutError):
                     pass
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), H)
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def add(self, url, live):
+    def add(self, url, live, back=0):
+        """back: begin a live channel that many seconds before the newest, if the provider still has it."""
         key = uuid.uuid4().hex
-        self.items[key] = (url, live, {"stop": False, "error": ""})
+        self.items[key] = (url, live, {"stop": False, "error": "", "back": back})
         return key, f"http://127.0.0.1:{self.server.server_port}/{key}.{'ts' if live else url.rsplit('.', 1)[-1][:4]}"
 
     def drop(self, key):
@@ -502,26 +505,36 @@ class Relay:
             state = self.items.pop(key)[2]
             state["stop"] = True
             hang_up(state.get("open"))
+            if state.get("ahead"):
+                state["ahead"].stop()
             if state.get("saved"):
                 state["saved"].close()
 
     def error(self, key):
         return self.items[key][2]["error"] if key in self.items else ""
 
-    def file(self, h, url):
+    def file(self, h, url, state):
         rng = h.headers.get("Range")
+        if state.get("ahead"):      # the player has skipped elsewhere
+            state["ahead"].stop()
         try:
-            r = fetch(url, 30, {"Range": rng} if rng else None)
+            r = fetch(url, 20, {"Range": rng} if rng else None)
         except urllib.error.HTTPError as e:
             return h.send_error(e.code)
-        with r:
+        ahead = state["ahead"] = Ahead(url, r)
+        if state["stop"]:
+            ahead.stop()
+        try:
             h.send_response(r.status)
             for k in ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges"):
                 if r.headers.get(k):
                     h.send_header(k, r.headers[k])
             h.send_header("Connection", "close")
             h.end_headers()
-            shutil.copyfileobj(r, h.wfile, 256 * 1024)
+            while (d := ahead.next()) is not None:
+                h.wfile.write(d)
+        finally:
+            ahead.stop()
 
     def saved(self, key):
         """What's kept of a live channel, for pausing and rewinding it."""
@@ -540,7 +553,17 @@ class Relay:
         h.send_header("Content-Type", "video/mp2t")
         h.send_header("Connection", "close")
         h.end_headers()
-        while (d := saved.read(at)) is not None:
+        first = at
+        while True:
+            stop = saved.cut_after(first)       # the player has to open what comes after that afresh
+            if stop and at >= stop[1]:
+                return
+            d = saved.read(at)
+            if d is None:
+                return
+            stop = saved.cut_after(first)
+            if stop:
+                d = d[:max(stop[1] - at, 0)]
             h.wfile.write(d)
             at += len(d)
 
@@ -548,13 +571,90 @@ class Relay:
         """The one connection for a channel being watched, however far back the player is."""
         self.live.add(url)
         try:
-            for piece in live_pieces(url, lambda: state["stop"], lambda e: state.update(error=e), lambda r: state.update(open=r)):
+            for piece in live_pieces(url, lambda: state["stop"], lambda e: state.update(error=e), lambda r: state.update(open=r), state["back"], saved.cut):
                 for t in list(self.taps.get(url, [])):
                     t(piece)
                 saved.add(piece)
         finally:
             self.live.discard(url)
             saved.close()
+
+
+class Ahead:
+    """Reads a movie as fast as it comes, up to a good few minutes ahead, and picks up where it was if the connection drops."""
+    MOST = 200_000_000
+    PATIENCE = 90   # seconds to go on trying
+
+    def __init__(self, url, r):
+        self.url, self.r, self.got, self.size, self.done, self.stopped = url, r, deque(), 0, False, False
+        where = re.match(r"bytes (\d+)-(\d+)", r.headers.get("Content-Range") or "")
+        length = r.headers.get("Content-Length")
+        self.at = int(where[1]) if where else 0
+        self.end = int(where[2]) + 1 if where else int(length) if length else None
+        self.more = threading.Condition()
+        threading.Thread(target=self.run, daemon=True).start()
+
+    def run(self):
+        last = time.time()
+        while not self.stopped:
+            try:
+                if self.r is None:
+                    self.r = fetch(self.url, 10, {"Range": f"bytes={self.at}-"})
+                    if self.at and self.r.status != 206:
+                        break       # can't be asked for the rest
+                    if self.stopped:
+                        break
+                while not self.stopped and (d := self.r.read1(256 * 1024)):
+                    last = time.time()
+                    with self.more:
+                        self.got.append(d)
+                        self.size += len(d)
+                        self.at += len(d)
+                        self.more.notify_all()
+                        while self.size > self.MOST and not self.stopped:
+                            self.more.wait(1)
+                            last = time.time()
+                if self.end is None or self.at >= self.end:
+                    break
+            except urllib.error.HTTPError as e:
+                if e.code < 500:
+                    break
+            except (OSError, ValueError, http.client.HTTPException):
+                pass
+            self.close()
+            if time.time() - last > self.PATIENCE:
+                break
+            with self.more:
+                if not self.stopped:
+                    self.more.wait(1)
+        self.close()
+        with self.more:
+            self.done = True
+            self.more.notify_all()
+
+    def next(self):
+        with self.more:
+            while not self.got and not self.done and not self.stopped:
+                self.more.wait(1)
+            if self.stopped or not self.got:
+                return None
+            d = self.got.popleft()
+            self.size -= len(d)
+            self.more.notify_all()
+            return d
+
+    def close(self):
+        r, self.r = self.r, None
+        if r:
+            hang_up(r)
+            r.close()
+
+    def stop(self):
+        self.stopped = True
+        hang_up(self.r)
+        with self.more:
+            self.got.clear()
+            self.more.notify_all()
 
 
 class Saved:
@@ -567,6 +667,7 @@ class Saved:
         self.more = threading.Condition()
         self.old, self.new, self.start, self.end = [], bytearray(), 0, 0     # old: (first byte, size, file)
         self.marks, self.clock, self.pcr, self.pid, self.noted, self.closed, self.count = [], 0, None, None, -1, False, 0
+        self.cuts = []      # where the kind of picture changes: (clock, byte)
 
     def add(self, d):
         with self.more:
@@ -607,6 +708,18 @@ class Saved:
         if key or self.clock - self.noted >= 500 or self.noted < 0:
             self.marks.append((self.clock, self.end + i, key))
             self.noted = self.clock
+
+    def cut(self):
+        """What comes next is a different kind of picture."""
+        with self.more:
+            self.pid = None
+            self.clock += 40
+            self.noted = self.clock
+            self.marks.append((self.clock, self.end, True))
+            self.cuts.append((self.clock, self.end))
+
+    def cut_after(self, at):
+        return next((c for c in list(self.cuts) if c[1] > at), None)
 
     @property
     def begin(self):
@@ -677,13 +790,23 @@ def whole_packets(d):
     return b"".join(out), d[i:]
 
 
-def live_pieces(url, stopped, trouble=lambda e: None, opened=lambda r: None):
-    """Endless pieces of a live channel, in whole 188-byte packets, reconnecting as needed."""
-    fails, hls, last = 0, False, -1
-    while not stopped() and fails < 12:
+def live_pieces(url, stopped, trouble=lambda e: None, opened=lambda r: None, back=0, cut=lambda: None):
+    """
+    Endless pieces of a live channel, in whole 188-byte packets, reconnecting as needed. With back it begins that
+    many seconds before the newest if it can. cut is called before the first piece in another quality.
+    """
+    fails, last, worked = 0, -1, False
+    hls = bool(back) and url.endswith(".ts")        # only channels sent in pieces can be fetched from further back
+    half, done = -1, 0                              # the piece that's partly here, and how many of its bytes
+    kinds, pick, slow, fast, changed = [], 0, 0, 0, 0.0
+    top = url[:-3] + ".m3u8" if url.endswith(".ts") else url
+    listing = top
+    while not stopped() and fails < 25:
+        # A channel sends all the time, so silence means the connection is gone. Some take a while to begin, though.
+        wait = 8 if worked else 20
         try:
             if not hls:
-                with fetch(url, 20) as r:
+                with fetch(url, wait) as r:
                     opened(r)
                     left, first = b"", True
                     while not stopped():
@@ -693,7 +816,7 @@ def live_pieces(url, stopped, trouble=lambda e: None, opened=lambda r: None):
                         if first and d[0] != 0x47:
                             hls = True
                             break
-                        first, fails = False, 0
+                        first, fails, worked = False, 0, True
                         trouble("")
                         d = left + d
                         out, left = whole_packets(d)
@@ -703,38 +826,97 @@ def live_pieces(url, stopped, trouble=lambda e: None, opened=lambda r: None):
                     continue
                 raise OSError("the stream stopped")
             # Providers that only send channels in short pieces
-            listing = url[:-3] + ".m3u8" if url.endswith(".ts") else url
             while not stopped():
-                with fetch(listing, 20) as r:
+                with fetch(listing, wait) as r:
+                    opened(r)
                     base, lines = r.url, [x.strip() for x in r.read().decode("utf-8", "replace").splitlines()]
-                variants = [(int((re.search(r"BANDWIDTH=(\d+)", l) or [0, 0])[1]), lines[i + 1]) for i, l in enumerate(lines[:-1]) if l.startswith("#EXT-X-STREAM-INF")]
+                variants = [(int((re.search(r"[:,]BANDWIDTH=(\d+)", l) or [0, 0])[1]), urllib.parse.urljoin(base, lines[i + 1]), "RESOLUTION=" in l)
+                            for i, l in enumerate(lines[:-1]) if l.startswith("#EXT-X-STREAM-INF")]
                 if variants:
-                    listing = urllib.parse.urljoin(base, max(variants)[1])
+                    kinds = sorted(v for v in variants if v[2] or not any(x[2] for x in variants))     # not the ones with only sound
+                    if not worked:
+                        pick = (len(kinds) - 1) // 2 if back else len(kinds) - 1
+                    pick = min(pick, len(kinds) - 1)
+                    listing = kinds[pick][1]
                     continue
-                parts = [l for l in lines if l and not l.startswith("#")]
+                head = {l.split(":")[0]: l.split(":", 1)[1] for l in lines if l.startswith("#EXT-X-") and ":" in l}
+                target = float(head.get("#EXT-X-TARGETDURATION", 6))
+                parts, length = [], target
+                for l in lines:
+                    if l.startswith("#EXTINF:"):
+                        length = float((re.match(r"[\d.]+", l[8:]) or [target])[0])
+                    elif l and not l.startswith("#"):
+                        parts.append((l, length))
                 if not parts:
                     raise OSError("empty playlist")
-                head = {l.split(":")[0]: l.split(":", 1)[1] for l in lines if l.startswith("#EXT-X-") and ":" in l}
                 seq = int(head.get("#EXT-X-MEDIA-SEQUENCE", 0))
                 if last >= seq + len(parts) or last < 0:
-                    last = seq + max(len(parts) - 3, 0) - 1
-                for i, p in enumerate(parts):
+                    n = 0
+                    while n < len(parts) and (n < 3 or sum(x[1] for x in parts[-n:]) < back):
+                        n += 1
+                    last, half = seq + len(parts) - n - 1, -1
+                other = False
+                for i, (p, length) in enumerate(parts):
                     if seq + i <= last or stopped():
                         continue
-                    with fetch(urllib.parse.urljoin(base, p), 20) as r:
-                        d = r.read()
-                    last, fails = seq + i, 0
-                    trouble("")
-                    yield d[:len(d) - len(d) % 188]
-                time.sleep(min(max(float(head.get("#EXT-X-TARGETDURATION", 6)), 2), 10) / 2)
-        except (OSError, ValueError) as e:
+                    had = done if half == seq + i else 0
+                    half, done, began, left = seq + i, had, time.time(), b""
+                    try:
+                        with fetch(urllib.parse.urljoin(base, p), wait, {"Range": f"bytes={had}-"} if had else None) as r:
+                            opened(r)
+                            got, skip, size = 0, had if had and r.status != 206 else 0, r.headers.get("Content-Length")
+                            while d := r.read1(64 * 1024):
+                                got += len(d)
+                                fails, worked = 0, True
+                                trouble("")
+                                if skip:
+                                    d, skip = d[skip:], max(skip - len(d), 0)
+                                    if not d:
+                                        continue
+                                out, left = whole_packets(left + d)
+                                done += len(d)
+                                if out:
+                                    yield out
+                                if stopped():
+                                    return
+                            if size and got < int(size):
+                                raise OSError("a piece stopped halfway")
+                    except urllib.error.HTTPError as e:
+                        if e.code != 416 or not had:
+                            raise
+                    except (OSError, http.client.HTTPException):
+                        done -= len(left)       # the start of a packet, to be fetched again
+                        raise
+                    last, half = seq + i, -1
+                    took, rate = max(time.time() - began, 0.001), 0
+                    if had or len(kinds) < 2:
+                        continue
+                    rate = got * 8 / took
+                    slow = slow + 1 if took > 0.9 * length else 0
+                    fast = fast + 1 if pick < len(kinds) - 1 and rate > 1.5 * kinds[pick + 1][0] else 0
+                    if pick and (slow >= 2 or took > 1.5 * length):
+                        pick = min(max([k for k, v in enumerate(kinds) if v[0] * 1.25 < rate], default=0), pick - 1)
+                    elif fast >= 4 and time.time() - changed > 20:
+                        pick += 1
+                    else:
+                        continue
+                    slow, fast, changed, listing, other = 0, 0, time.time(), kinds[pick][1], True
+                    cut()
+                    break
+                if not other:
+                    time.sleep(min(max(target, 2), 10) / 2)
+        except (OSError, ValueError, http.client.HTTPException) as e:
             fails += 1
+            listing = top
             code = getattr(e, "code", None)
+            if back and hls and not worked and fails == 1 and url.endswith(".ts"):
+                hls = False     # this provider doesn't send pieces
+                continue
             trouble("The provider refused the stream. Your account may have reached its connection limit." if code in (401, 403)
                     else f"The provider returned HTTP {code}" if code else f"Reconnecting: {e}")
-            if fails == 3:
+            if fails % 6 == 0 if worked else fails == 3:
                 hls = not hls
-            for _ in range(min(fails, 8) * 4):
+            for _ in range(min(fails, 5) * 4):
                 if stopped():
                     return
                 time.sleep(0.25)

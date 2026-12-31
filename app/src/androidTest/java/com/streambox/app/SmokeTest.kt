@@ -293,6 +293,40 @@ class SmokeTest {
         } finally { main { Mini.stop() }; Repo.prefs.miniPlayer = false; Repo.prefs.liveFormat = fmt; get("/allts") }
     }
 
+    /** Poor connections: silent, slow, and cut off halfway. */
+    @Test fun k_weak_wifi() {
+        fun get(path: String) = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url("http://10.0.2.2:8765$path").build()).execute().use { it.body!!.string() }
+        fun <R> main(f: () -> R): R { var r: R? = null; inst.runOnMainSync { r = f() }; @Suppress("UNCHECKED_CAST") return r as R }
+        assertEquals(listOf(3000L, 6000L, 10000L, 15000L, 15000L), (1..5).map { com.streambox.app.player.Patience.hold(it, false) }); assertEquals(8000L, com.streambox.app.player.Patience.hold(1, true))
+        val fmt = Repo.prefs.liveFormat; Repo.prefs.liveLayout = "list"
+        try {
+            get("/weak?stall=0&kbps=0&var=0"); get("/reset"); home(); tap("LIVE TV"); tap("Sports")
+            // Weak Wi-Fi on: begins further back, so ten seconds of nothing doesn't show
+            Repo.prefs.weakWifi = true; Repo.prefs.liveFormat = "m3u8"
+            fun play(n: Int, f: String): com.streambox.app.player.PlayerController {
+                val cl = Repo.client("t1")!!; val item = PlayItem("live", "$n", "Hockey Channel $n", null, cl.liveUrl("$n", f), favType = "live")
+                val c = PlayerController.active; if (c != null) main { c.playItem(item) } else { tap("Hockey Channel $n") }
+                until("plays $n") { PlayerController.active?.let { it.current?.id == "$n" && it.isPlaying } == true }; return PlayerController.active!!
+            }
+            val c = play(2, "m3u8"); until("enough saved", 40000) { main { c.live.ahead() } > 15_000 && c.isPlaying }; assertEquals(0L, main { c.live.behind() })
+            get("/weak?stall=10"); val a = main { c.live.position() }; Thread.sleep(9500); val m = main { c.live.position() } - a; println("WEAK stall moved $m ahead ${main { c.live.ahead() }}"); assertTrue("rode it out: $m", m > 8000); assertTrue(c.isPlaying); shot("85_weak"); Thread.sleep(5000); assertTrue(c.isPlaying); assertNull(c.error)
+            // Sent as it happens: plays a touch slower until there's enough
+            get("/allts?on=1"); play(3, "ts"); until("a touch slower", 8000) { main { c.player.playbackParameters.speed } == 0.95f }; Repo.prefs.weakWifi = false; until("usual speed", 6000) { main { c.player.playbackParameters.speed } == 1f }
+            // A connection that goes silent is replaced
+            Thread.sleep(3000); val before = main { c.live.live() }; get("/weak?dead=1"); until("froze", 15000) { !c.isPlaying }; until("back by itself", 25000) { c.isPlaying }; Thread.sleep(3000); assertTrue(c.isPlaying); assertTrue(main { c.live.live() } > before); assertEquals("one connection", 1, get("/conns").trim('[').substringBefore(',').toInt())
+            // Several qualities: down when it's slow, up again when it's not
+            get("/weak?var=1"); play(4, "m3u8"); fun h() = main { c.player.videoSize.height }; until("high") { h() == 360 }; get("/weak?kbps=500"); until("goes down", 70000) { h() == 180 && c.isPlaying }; shot("86_low"); get("/weak?kbps=0"); until("goes up", 70000) { h() == 360 && c.isPlaying }; assertNull(c.error); get("/weak?var=0")
+            // Cut off halfway through a piece: the rest is fetched, not all of it again
+            get("/weak?kbps=1500"); play(5, "m3u8"); Thread.sleep(6000); get("/reset"); get("/weak?dead=1"); until("asks for the rest", 25000) { Regex("from [1-9]").containsMatchIn(get("/stats")) }; get("/weak?kbps=0"); until("plays on", 25000) { c.isPlaying }
+            d.pressBack(); until("left") { PlayerController.active == null }
+            // A movie outlives its connection
+            get("/weak?kbps=4000"); home(); tap("Search everything"); type("hockey movie"); tap("★ 7.5"); tapExact("Play"); until("movie") { PlayerController.active?.isPlaying == true }; val v = PlayerController.active!!; get("/weak?dead=1"); Thread.sleep(2000); get("/weak?kbps=0")
+            until("loads on", 60000) { main { v.player.bufferedPosition } > 60_000 }; until("plays") { v.isPlaying }; assertNull(v.error); println("WEAK movie loaded to ${main { v.player.bufferedPosition }}"); d.pressBack()
+        } finally { get("/weak?stall=0&kbps=0&var=0"); get("/allts"); Repo.prefs.weakWifi = false; Repo.prefs.liveFormat = fmt }
+        // The switch
+        home(); desc("Settings")!!.click(); see("Weak Wi-Fi").click(); until("on") { Repo.prefs.weakWifi }; shot("87_settings"); see("Weak Wi-Fi").click(); until("off") { !Repo.prefs.weakWifi }
+    }
+
     @Test fun k_live_rewind() {
         fun get(path: String) = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url("http://10.0.2.2:8765$path").build()).execute().use { it.body!!.string() }
         fun conns() = get("/conns").trim('[', ']').split(",").map { it.trim().toInt() }
