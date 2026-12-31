@@ -425,6 +425,8 @@ class Screen(QWidget):
         self.byte, self.saving, self.till, self.freezes, self.still, self.seen, self.ready = 0, 0, 0, [], 0, -1, False
         self.jump = QTimer(self, singleShot=True, interval=350)
         self.jump.timeout.connect(lambda: self.want is not None and self.go_to(self.want))
+        self.again = QTimer(self, singleShot=True)
+        self.again.timeout.connect(lambda: self.item and self._begin())
         self.watch = QTimer(self, interval=1000)
         self.watch.timeout.connect(self._check)
         self.tries = 0
@@ -617,18 +619,27 @@ class Screen(QWidget):
                     QTimer.singleShot(0, lambda: self.item is item and self.saved and self._show_from(*cut))
                 else:
                     self._trouble("the stream stopped")
+            elif self._cut_short():
+                self._trouble("the connection was lost")
             else:
                 self.ended.emit()
 
+    def _cut_short(self):
+        """A movie whose connection ended before the movie did."""
+        a = self.app.relay.items[self.key][2].get("ahead") if self.key in self.app.relay.items else None
+        return bool(a and a.end and a.at < a.end and self.player.position() < self.player.duration() - 10_000)
+
     def _trouble(self, text):
-        if not self.item:
+        if not self.item or self.again.isActive():
             return
         why = self.app.relay.error(self.key) if self.key else ""
-        if self.item["kind"] == "live" and self.tries < 4:
+        at = max(self.player.position(), self.start_at)
+        if self.item["kind"] == "live" and self.tries < 4 or self.item["kind"] in ("movie", "series") and at > 0 and self.tries < 10:
             self.tries += 1
+            if self.item["kind"] != "live":
+                self.start_at = at      # carries on from there
             self.say(why or "Reconnecting…")
-            item = self.item
-            QTimer.singleShot(1500 * self.tries, lambda: self.item is item and self._begin())
+            self.again.start(min(1500 * self.tries, 5000))
         else:
             self.say(f"Can't play {self.item['name']}\n{why or text}")
 
@@ -649,6 +660,7 @@ class Screen(QWidget):
     def stop(self):
         self.watch.stop()
         self.jump.stop()
+        self.again.stop()
         self.want = None
         self.saving = 0
         self.item = None

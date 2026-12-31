@@ -558,9 +558,12 @@ class Relay:
             stop = saved.cut_after(first)       # the player has to open what comes after that afresh
             if stop and at >= stop[1]:
                 return
-            d = saved.read(at)
+            d = saved.read(at, patience=1)
             if d is None:
                 return
+            if not d:       # nothing new: an empty packet, or the player gives up after a few seconds of silence
+                h.wfile.write(NOTHING)
+                continue
             stop = saved.cut_after(first)
             if stop:
                 d = d[:max(stop[1] - at, 0)]
@@ -733,10 +736,13 @@ class Saved:
                 return self.marks[0] if self.marks else (0, 0, True)
             return next((m for m in reversed(back) if m[2] and back[-1][0] - m[0] < 12_000), back[-1])
 
-    def read(self, at, most=256 * 1024):
-        """The bytes from there, waiting at the live end. None once it's closed."""
+    def read(self, at, most=256 * 1024, patience=None):
+        """The bytes from there, waiting at the live end: none after patience seconds. None once it's closed."""
+        till = time.time() + (patience or 1e9)
         with self.more:
             while at >= self.end and not self.closed:
+                if time.time() >= till:
+                    return b""
                 self.more.wait(1)
             if self.closed:
                 return None
@@ -744,7 +750,7 @@ class Saved:
                 return bytes(self.new[at - self.start:at - self.start + most])
             o = next((o for o in self.old if o[0] <= at < o[0] + o[1]), None)
         if not o:
-            return self.read(self.old[0][0] if self.old else self.start, most)      # no longer kept: the oldest that is
+            return self.read(self.old[0][0] if self.old else self.start, most, patience)      # no longer kept: the oldest that is
         try:
             with open(o[2], "rb") as f:
                 f.seek(at - o[0])
@@ -771,6 +777,17 @@ def hang_up(r):
         r.fp.raw._sock.shutdown(socket.SHUT_RDWR)
     except (AttributeError, OSError):
         pass    # already closed
+
+
+def answer_within(r, secs):
+    """From here on, that long a silence counts as the connection being gone."""
+    try:
+        r.fp.raw._sock.settimeout(secs)
+    except AttributeError:
+        pass    # already closed
+
+
+NOTHING = b"\x47\x1f\xff\x10" + b"\xff" * 184     # a packet that players skip
 
 
 def whole_packets(d):
@@ -813,9 +830,11 @@ def live_pieces(url, stopped, trouble=lambda e: None, opened=lambda r: None, bac
                         d = r.read1(64 * 1024)
                         if not d:
                             break
-                        if first and d[0] != 0x47:
-                            hls = True
-                            break
+                        if first:
+                            if d[0] != 0x47:
+                                hls = True
+                                break
+                            answer_within(r, 8)
                         first, fails, worked = False, 0, True
                         trouble("")
                         d = left + d

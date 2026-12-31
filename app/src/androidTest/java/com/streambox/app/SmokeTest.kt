@@ -315,7 +315,9 @@ class SmokeTest {
             // A connection that goes silent is replaced
             Thread.sleep(3000); val before = main { c.live.live() }; get("/weak?dead=1"); until("froze", 15000) { !c.isPlaying }; until("back by itself", 25000) { c.isPlaying }; Thread.sleep(3000); assertTrue(c.isPlaying); assertTrue(main { c.live.live() } > before); assertEquals("one connection", 1, get("/conns").trim('[').substringBefore(',').toInt())
             // Several qualities: down when it's slow, up again when it's not
-            get("/weak?var=1"); play(4, "m3u8"); fun h() = main { c.player.videoSize.height }; until("high") { h() == 360 }; get("/weak?kbps=500"); until("goes down", 70000) { h() == 180 && c.isPlaying }; shot("86_low"); get("/weak?kbps=0"); until("goes up", 70000) { h() == 360 && c.isPlaying }; assertNull(c.error); get("/weak?var=0")
+            get("/weak?var=1"); play(4, "m3u8"); 
+            val h = { main { c.player.videoSize.height } }
+            until("high") { h() == 360 }; get("/weak?kbps=500"); until("goes down", 70000) { h() == 180 && c.isPlaying }; shot("86_low"); get("/weak?kbps=0"); until("goes up", 70000) { h() == 360 && c.isPlaying }; assertNull(c.error); get("/weak?var=0")
             // Cut off halfway through a piece: the rest is fetched, not all of it again
             get("/weak?kbps=1500"); play(5, "m3u8"); Thread.sleep(6000); get("/reset"); get("/weak?dead=1"); until("asks for the rest", 25000) { Regex("from [1-9]").containsMatchIn(get("/stats")) }; get("/weak?kbps=0"); until("plays on", 25000) { c.isPlaying }
             d.pressBack(); until("left") { PlayerController.active == null }
