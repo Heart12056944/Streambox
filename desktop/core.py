@@ -513,7 +513,7 @@ def same_show(guide, channels, me, epg=(), now=None):
     def on(shows):
         return next((t for s, e, t in shows if s <= now < e), None)
     mine = on(guide.for_channel(me)) or on(epg)
-    games = [g for g in (mine and game_in(mine), game_in(me["name"])) if g]
+    games = [g for g in (game_in(me["name"]), mine and game_in(mine)) if g][:1]     # its own name knows best
     title = words(mine or "")
     if games or " ".join(title) in _VAGUE:      # a game says more than a title
         title = None

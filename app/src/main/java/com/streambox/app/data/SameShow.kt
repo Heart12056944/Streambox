@@ -78,7 +78,7 @@ object SameShow {
         val mine = shows[me?.epgChannelId?.lowercase()]?.on() ?: runCatching { client.shortEpg(id) }.getOrNull()?.on()
         val event = channelEvent(name, now)
         val later = mine != null && (event?.start ?: 0) > now + 5400 // its game isn't for a while yet, and something else is on
-        val games = listOfNotNull(mine?.title?.let { gameIn(it) }, if (later) null else gameIn(event?.title ?: name))
+        val games = listOfNotNull(if (later) null else gameIn(event?.title ?: name), mine?.title?.let { gameIn(it) }).take(1) // its own name knows best
         val title = mine?.title?.takeIf { t -> games.isEmpty() && titleWords(t).joinToString(" ").let { it.isNotEmpty() && it !in vague } }
         if (games.isEmpty() && title == null) return@withContext null
         val soon = event?.start?.takeIf { it > now && !later } // a channel that's waiting for its game
