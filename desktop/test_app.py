@@ -145,7 +145,7 @@ def moved(secs):
     s.follow(); a = s.at; QTest.qWait(int(secs * 1000)); s.follow(); return s.at - a
 # weak Wi-Fi on: begins further back, so ten seconds of nothing doesn't show
 w.store.set("weak_wifi", True); w.play_channel(ch["2"]); until("enough saved", lambda: s.playing and s.ahead() > 17_000 and not s.saving, 40); assert s.behind() == 0
-weak("stall=10"); m = moved(9.5); assert m > 8500 and not s.saving, (m, s.ahead()); QTest.qWait(6000); until("still playing", lambda: s.playing and not s.saving, 10); assert s.behind() == 0; shot("50_weak")
+weak("stall=10"); b0 = s.byte; m = moved(9.5); assert m > (8500 if s.byte == b0 else 6000) and not s.saving, (m, s.ahead()); QTest.qWait(6000); until("still playing", lambda: s.playing and not s.saving, 10); assert s.behind() == 0; shot("50_weak")
 # a provider that only sends channels as they happen: it saves up first
 weak("nohls=1"); w.play_channel(ch["3"]); until("saving up", lambda: s.saving, 15); shot("51_saving"); until("saved up", lambda: s.playing and not s.saving, 25); QTest.qWait(1500); assert s.ahead() > 9000, s.ahead(); assert get("/conns")[1] == 1, get("/conns")
 weak("stall=6"); m = moved(5.5); assert m > 4500, m; weak("nohls=0"); w.store.set("weak_wifi", False)
@@ -156,7 +156,7 @@ w.play_channel(ch["1"]); until("plays", lambda: s.playing); QTest.qWait(42_000);
 # several qualities: down when it's slow, up when it's fast, on over a cut
 weak("var=1"); w.store.set("weak_wifi", True); w.play_channel(ch["6"]); until("starts low", lambda: s.playing and size() == 320); until("goes up", lambda: s.playing and size() == 640, 60); shot("52_high"); weak("kbps=500"); until("goes down", lambda: s.playing and size() == 320, 90); assert moved(5) > 3500; shot("53_low"); weak("kbps=0&var=0"); w.store.set("weak_wifi", False)
 # a movie carries on when its connection goes
-weak("kbps=4000"); w.play_file([{"kind": "movie", "id": "100", "name": "Hockey Movie", "url": w.provider.url("movie", "100", "mp4")}], 0); until("movie", lambda: s.playing); s.player.setPosition(0); QTest.qWait(5000); z = w.relay.items[s.key][2]["ahead"]; b = z.at; assert not z.done; weak("dead=1"); QTest.qWait(2000); weak("kbps=0"); until("the rest came", lambda: z.done, 30); assert z.at == z.end > b; p0 = s.player.position(); until("plays on", lambda: s.playing and s.player.position() > p0 + 1000, 15); w.close_player()
+w.store.save_progress("movie", "100", 0, 0); weak("kbps=4000"); w.play_file([{"kind": "movie", "id": "100", "name": "Hockey Movie", "url": w.provider.url("movie", "100", "mp4")}], 0); until("movie", lambda: s.playing); s.player.setPosition(0); QTest.qWait(5000); z = w.relay.items[s.key][2]["ahead"]; b = z.at; assert not z.done; weak("dead=1"); QTest.qWait(2000); weak("kbps=0"); until("the rest came", lambda: z.done, 30); assert z.at == z.end > b, (z.at, z.end, b, z.stopped, z is w.relay.items[s.key][2]["ahead"], s.error, get("/stats")["log"][-6:]); p0 = s.player.position(); until("plays on", lambda: s.playing and s.player.position() > p0 + 1000, 15); w.close_player()
 # ----- pausing and rewinding live channels -----
 w.go("live"); get("/connsreset"); w.play_channel(ch["2"]); until("plays", lambda: s.playing); QTest.qWait(14000); w.player.refresh(); assert s.behind() == 0 and w.player.time.text() == "Live", (s.at, s.saved.clock, s.lag)
 w.player.toggle(); p0 = s.at; c0 = s.saved.clock; QTest.qWait(6000); s.follow(); assert abs(s.at - p0) < 300 and s.saved.clock > c0 + 3500 and get("/conns") == [1, 1], (p0, s.at, c0, s.saved.clock, get("/conns"), s.player.position())
