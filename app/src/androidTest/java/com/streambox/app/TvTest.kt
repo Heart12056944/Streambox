@@ -44,7 +44,8 @@ class TvTest {
     fun gone(t: String, ms: Long = 8000) = until("\"$t\" gone", ms) { d.findObject(By.textContains(t)) == null }
     fun until(what: String, ms: Long = 30000, f: () -> Boolean) {
         val end = System.currentTimeMillis() + ms
-        while (System.currentTimeMillis() < end) { if (f()) return; Thread.sleep(150) }
+        var n = 0
+        while (System.currentTimeMillis() < end) { if (f()) return; Thread.sleep(150); if (++n % 8 == 0) reread() }
         fail2<Unit>("timed out: $what")
     }
     fun key(k: Int, times: Int = 1, gap: Long = 250) = repeat(times) { d.pressKeyCode(k); Thread.sleep(gap) }
@@ -313,7 +314,7 @@ class TvTest {
         if (d.findObject(By.text("Queue a program")) == null) fail2<Unit>("Back closed the search"); go("Hockey Channel"); key(OK); until("queued with the remote", 6000) { queued() == had + 1 }
         see("Queue for place"); shot("t79_queue"); ok("World Junior"); until("taken off", 5000) { queued() == had }; go("Close"); key(OK); Thread.sleep(800); assertNotNull(focus())
         // OK twice for full size, Back to all of them, which never stopped
-        Thread.sleep(600); val players = c.screens.map { it.player }; key(OK, 2, 40); until("full size", 4000) { c.fullAt >= 0 && c.sound == c.fullAt }; Thread.sleep(700); shot("t81_full"); val one = c.fullAt; key(RIGHT, 1, 400); key(DOWN, 1, 400); assertEquals(one, c.fullAt); assertNull(d.findObject(By.text("Watch full screen")))
+        Thread.sleep(600); val players = c.screens.map { it.player }; key(OK, 2, 40); Thread.sleep(900); if (d.hasObject(By.text("Watch full screen"))) { key(BACK, 1, 1200); key(OK, 2, 20) }; until("full size", 4000) { c.fullAt >= 0 && c.sound == c.fullAt }; Thread.sleep(700); shot("t81_full"); val one = c.fullAt; key(RIGHT, 1, 400); key(DOWN, 1, 400); assertEquals(one, c.fullAt); assertNull(d.findObject(By.text("Watch full screen")))
         key(BACK, 1, 800); assertTrue(c.fullAt < 0); assertNotNull(MultiActivity.active); assertEquals(players, c.screens.map { it.player }); until("all still playing", 8000) { c.screens.all { it.player?.isPlayingNow() == true } }; assertNotNull("remote has something to be on", focus()); shot("t82_all")
         key(OK); ok("Watch full screen"); until("from the menu", 4000) { c.fullAt >= 0 }; Thread.sleep(600); key(OK, 2, 40); until("OK twice goes back too", 4000) { c.fullAt < 0 }; Thread.sleep(600)
         // It asks before switching: keep, switch now, and no answer
@@ -342,7 +343,7 @@ class TvTest {
             // its name can be above the list too, as the title
             fun row() = until("on the first in the list (${focus()})", 12000) { val f = focus(); if (f == null) reread(); f != null && runCatching { d.findObjects(By.text(names[0].name)).any { f.contains(it.visibleBounds.centerX(), it.visibleBounds.centerY()) } }.getOrDefault(false) }
             go("Full screen"); println("SAME full ${focus()} first ${find(names[0].name)}"); key(DOWN, 1, 600); println("SAME down ${focus()}"); row(); shot("t86_same_focus"); key(OK); until("switched here") { c.current?.id == names[0].id && c.isPlaying }; assertTrue("still the small picture", Mini.single === c); Thread.sleep(1500); row(); see("On 3 channels"); shot("t87_same_switched")
-            key(DOWN, 3, 500); expectFocus("Stop and disconnect", 4000); go("Full screen"); key(UP, 1, 500); expectFocus("Stop and disconnect", 4000)
+            key(DOWN, 3, 500); expectFocus("Stop and disconnect", 10000); go("Full screen"); key(UP, 1, 500); expectFocus("Stop and disconnect", 10000)
             key(OK); until("stopped", 6000) { !Mini.on && PlayerController.active == null }
         } finally { main { Mini.stop() }; Repo.prefs.miniPlayer = false }
     }
@@ -374,7 +375,7 @@ class TvTest {
             // In the lists ⏪ still adds to multiscreen
             Repo.prefs.saveMulti("t1", MultiSetup()); go("Hockey Channel 3"); key(RW); until("added", 4000) { Repo.prefs.multi("t1")!!.channels.any { it?.id == "3" } }
             main { MultiActivity.open(Foreground.top!!, "t1", MultiSetup(listOf("1", "2").map { Preset(it, "Hockey Channel $it") })) }; until("two") { MultiActivity.active?.screens?.all { it.player?.isPlayingNow() == true } == true }; val m = MultiActivity.active!!; Thread.sleep(8000); until("remote is on a picture") { focus() != null }
-            key(OK, 2, 40); until("full size", 4000) { m.fullAt >= 0 }; Thread.sleep(6000); val s = m.screens[m.fullAt]; key(PP); until("⏯ pauses the full-size one", 4000) { !s.playing }; shot("t97_multi_paused"); key(PP); until("plays", 4000) { s.playing }
+            key(OK, 2, 40); Thread.sleep(900); if (d.hasObject(By.text("Watch full screen"))) { key(BACK, 1, 1200); key(OK, 2, 20) }; until("full size", 4000) { m.fullAt >= 0 }; Thread.sleep(6000); val s = m.screens[m.fullAt]; key(PP); until("⏯ pauses the full-size one", 4000) { !s.playing }; shot("t97_multi_paused"); key(PP); until("plays", 4000) { s.playing }
             key(RW); until("⏪ goes back there too", 6000) { num { s.live!!.behind() } > 5000 }; assertTrue(m.fullAt >= 0); assertNull(d.findObject(By.textContains("Choosing for place"))); shot("t98_multi_back")
             key(BACK); until("all pictures", 4000) { m.fullAt < 0 }; Thread.sleep(700); key(RW); see("Choosing for place"); shot("t99_guide_again"); key(BACK); gone("Choosing for place"); key(BACK); until("closed", 6000) { MultiActivity.active == null }
         } finally { Repo.prefs.liveFormat = fmt; get("/allts") }

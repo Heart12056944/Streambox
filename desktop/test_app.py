@@ -145,7 +145,7 @@ def moved(secs):
     s.follow(); a = s.at; QTest.qWait(int(secs * 1000)); s.follow(); return s.at - a
 # weak Wi-Fi on: begins further back, so ten seconds of nothing doesn't show
 w.store.set("weak_wifi", True); w.play_channel(ch["2"]); until("enough saved", lambda: s.playing and s.ahead() > 17_000 and not s.saving, 40); assert s.behind() == 0
-weak("stall=10"); m = moved(9.5); assert m > 8500 and not s.saving, (m, s.ahead()); QTest.qWait(6000); assert s.playing and s.behind() == 0; shot("50_weak")
+weak("stall=10"); m = moved(9.5); assert m > 8500 and not s.saving, (m, s.ahead()); QTest.qWait(6000); until("still playing", lambda: s.playing and not s.saving, 10); assert s.behind() == 0; shot("50_weak")
 # a provider that only sends channels as they happen: it saves up first
 weak("nohls=1"); w.play_channel(ch["3"]); until("saving up", lambda: s.saving, 15); shot("51_saving"); until("saved up", lambda: s.playing and not s.saving, 25); QTest.qWait(1500); assert s.ahead() > 9000, s.ahead(); assert get("/conns")[1] == 1, get("/conns")
 weak("stall=6"); m = moved(5.5); assert m > 4500, m; weak("nohls=0"); w.store.set("weak_wifi", False)

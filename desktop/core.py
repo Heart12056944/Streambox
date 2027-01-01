@@ -701,6 +701,7 @@ class Ahead:
                         break
                 while not self.stopped and (d := self.r.read1(256 * 1024)):
                     last = time.time()
+                    answer_within(self.r, 8)    # it has begun, so from here on silence means it's gone
                     with self.more:
                         self.got.append(d)
                         self.size += len(d)
@@ -913,7 +914,7 @@ def live_pieces(url, stopped, trouble=lambda e: None, opened=lambda r: None, bac
     fails, last, worked = 0, -1, False
     hls = bool(back) and url.endswith(".ts")        # only channels sent in pieces can be fetched from further back
     half, done = -1, 0                              # the piece that's partly here, and how many of its bytes
-    kinds, pick, slow, fast, changed = [], 0, 0, 0, 0.0
+    kinds, pick, slow, fast, changed, up, trial = [], 0, 0, 0, 0.0, 0.0, 20
     top = url[:-3] + ".m3u8" if url.endswith(".ts") else url
     listing = top
     while not stopped() and fails < 25:
@@ -981,6 +982,7 @@ def live_pieces(url, stopped, trouble=lambda e: None, opened=lambda r: None, bac
                     try:
                         with fetch(urllib.parse.urljoin(base, p), wait, {"Range": f"bytes={had}-"} if had else None) as r:
                             opened(r)
+                            sending = time.time()
                             got, skip, size = 0, had if had and r.status != 206 else 0, r.headers.get("Content-Length")
                             while d := r.read1(64 * 1024):
                                 got += len(d)
@@ -1005,16 +1007,18 @@ def live_pieces(url, stopped, trouble=lambda e: None, opened=lambda r: None, bac
                         done -= len(left)       # the start of a packet, to be fetched again
                         raise
                     last, half = seq + i, -1
-                    took, rate = max(time.time() - began, 0.001), 0
+                    took = max(time.time() - began, 0.001)
                     if had or len(kinds) < 2:
                         continue
-                    rate = got * 8 / took
+                    rate = got * 8 / max(time.time() - sending, 0.02)       # without the wait for an answer, which weighs heavily on small pieces
                     slow = slow + 1 if took > 0.9 * length else 0
-                    fast = fast + 1 if pick < len(kinds) - 1 and rate > 1.5 * kinds[pick + 1][0] else 0
+                    fast = fast + 1 if pick < len(kinds) - 1 and rate > 1.5 * kinds[pick + 1][0] and took < length / 3 else 0
                     if pick and (slow >= 2 or took > 1.5 * length):
                         pick = min(max([k for k, v in enumerate(kinds) if v[0] * 1.25 < rate], default=0), pick - 1)
-                    elif fast >= 4 and time.time() - changed > 20:
-                        pick += 1
+                        if time.time() - up < 60:       # that was too much, so wait longer before trying it again
+                            trial = min(trial * 3, 300)
+                    elif fast >= 4 and time.time() - changed > trial:
+                        pick, up = pick + 1, time.time()
                     else:
                         continue
                     slow, fast, changed, listing, other = 0, 0, time.time(), kinds[pick][1], True

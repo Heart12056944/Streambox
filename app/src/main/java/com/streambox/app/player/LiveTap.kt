@@ -162,7 +162,8 @@ class LiveTap(http: OkHttpClient, private var url: String, private val dir: File
     private var last = -1L
     private var half = -1L; private var done = 0L // the piece that's partly here, and how many of its bytes
     private var qualities: List<Pair<Long, String>> = emptyList(); private var pick = 0 // bits a second and address, lowest first
-    private var slow = 0; private var fast = 0; private var changed = 0L
+    private var slow = 0; private var fast = 0; private var changed = 0L; private var up = 0L; private var trial = 20_000L
+    private var sending = 0L // when the piece began to arrive
 
     /** For channels sent in short pieces: fetch each new one as it's listed. */
     private fun pieces() {
@@ -222,6 +223,7 @@ class LiveTap(http: OkHttpClient, private var url: String, private val dir: File
         val r = try { open(u, had) } catch (e: Refused) { if (e.code == 416 && had > 0) return else throw e }
         r.use {
             carry = 0
+            sending = System.currentTimeMillis()
             var skip = if (had > 0 && r.code != 206) had else 0L
             val input = r.body!!.byteStream(); val b = ByteArray(PACKET * 400); var got = 0L
             while (true) {
@@ -238,17 +240,20 @@ class LiveTap(http: OkHttpClient, private var url: String, private val dir: File
 
     /** After each piece: whether to change to another quality, going by how long it took to come. */
     private fun suits(bits: Long, took: Long, length: Long): Boolean {
-        val rate = bits * 1000 / took
+        // Without the wait for an answer, which weighs heavily on small pieces
+        val rate = bits * 1000 / (System.currentTimeMillis() - sending).coerceAtLeast(20)
         speed = if (speed == 0L) rate else (speed + rate) / 2
         if (qualities.size < 2) return false
         slow = if (took * 10 > length * 9) slow + 1 else 0
-        fast = if (pick < qualities.lastIndex && rate > qualities[pick + 1].first * 3 / 2) fast + 1 else 0
+        fast = if (pick < qualities.lastIndex && rate > qualities[pick + 1].first * 3 / 2 && took * 3 < length) fast + 1 else 0
         val now = System.currentTimeMillis()
         val to = when {
             pick > 0 && (slow >= 2 || took * 2 > length * 3) -> qualities.indexOfLast { it.first * 5 / 4 < rate }.coerceIn(0, pick - 1)
-            fast >= 4 && now - changed > 20_000 -> pick + 1
+            fast >= 4 && now - changed > trial -> pick + 1
             else -> return false
         }
+        if (to > pick) up = now
+        else if (now - up < 60_000) trial = (trial * 3).coerceAtMost(300_000) // that was too much, so wait longer before trying it again
         pick = to; playlist = qualities[to].second; changed = now; slow = 0; fast = 0
         return true
     }
