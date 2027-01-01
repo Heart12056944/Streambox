@@ -313,7 +313,9 @@ class SmokeTest {
             // Sent as it happens: plays a touch slower until there's enough
             get("/allts?on=1"); c = play(3, "ts"); until("a touch slower", 8000) { main { c.player.playbackParameters.speed } == 0.95f }; Repo.prefs.weakWifi = false; until("usual speed", 6000) { main { c.player.playbackParameters.speed } == 1f }
             // A connection that goes silent is replaced
-            Thread.sleep(3000); val before = main { c.live.position() }; get("/weak?dead=1"); until("froze", 15000) { !c.isPlaying }; until("back by itself", 25000) { c.isPlaying }; Thread.sleep(4000); println("WEAK back: playing ${c.isPlaying} from $before to ${main { c.live.position() }} ahead ${main { c.live.ahead() }}"); until("still going", 20000) { c.isPlaying && main { c.live.position() } > before + 6000 }; assertNull(c.error); assertEquals("one connection", 1, get("/conns").trim('[').substringBefore(',').toInt())
+            Thread.sleep(3000); val before = main { c.live.position() }
+            val t0 = System.currentTimeMillis(); val spy = object : androidx.media3.common.Player.Listener { override fun onPlaybackStateChanged(s: Int) { println("WEAK state $s at ${System.currentTimeMillis() - t0} pos ${c.live.position()} ahead ${c.live.ahead()} buffered ${c.player.totalBufferedDuration}") } }; main { c.player.addListener(spy) }
+            get("/weak?dead=1"); until("froze", 15000) { !c.isPlaying }; until("back by itself", 25000) { c.isPlaying }; Thread.sleep(4000); println("WEAK back: playing ${c.isPlaying} from $before to ${main { c.live.position() }} ahead ${main { c.live.ahead() }}"); until("still going", 20000) { c.isPlaying && main { c.live.position() } > before + 6000 }; Thread.sleep(6000); main { c.player.removeListener(spy) }; assertNull(c.error); assertEquals("one connection", 1, get("/conns").trim('[').substringBefore(',').toInt())
             // Several qualities: down when it's slow, up again when it's not
             get("/weak?var=1"); c = play(4, "m3u8"); 
             val h = { main { c.player.videoSize.height } }
@@ -322,7 +324,7 @@ class SmokeTest {
             get("/weak?kbps=1500"); c = play(5, "m3u8"); Thread.sleep(6000); get("/reset"); get("/weak?dead=1"); until("asks for the rest", 25000) { Regex("from [1-9]").containsMatchIn(get("/stats")) }; get("/weak?kbps=0"); until("plays on", 25000) { c.isPlaying }
             d.pressBack(); until("left") { PlayerController.active == null }
             // A movie outlives its connection
-            get("/weak?kbps=4000"); home(); tap("Search everything"); type("hockey movie"); tap("★ 7.5"); tapExact("Play"); until("movie") { PlayerController.active?.isPlaying == true }; val v = PlayerController.active!!; get("/weak?dead=1"); Thread.sleep(2000); get("/weak?kbps=0")
+            Repo.prefs.clearProgress("t1", "movie", "100"); get("/weak?kbps=4000"); home(); tap("Search everything"); type("hockey movie"); tap("★ 7.5"); tapExact("Play"); until("movie") { PlayerController.active?.isPlaying == true }; val v = PlayerController.active!!; get("/weak?dead=1"); Thread.sleep(2000); get("/weak?kbps=0")
             until("loads on", 60000) { main { v.player.bufferedPosition } > 60_000 }; until("plays") { v.isPlaying }; assertNull(v.error); println("WEAK movie loaded to ${main { v.player.bufferedPosition }}"); d.pressBack()
         } finally { get("/weak?stall=0&kbps=0&var=0"); get("/allts"); Repo.prefs.weakWifi = false; Repo.prefs.liveFormat = fmt }
         // The switch

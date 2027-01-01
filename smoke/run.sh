@@ -10,7 +10,7 @@ adb logcat -c
 timeout 1200 adb shell am instrument -w -r -e class com.streambox.app.$1 com.streambox.app.test/androidx.test.runner.AndroidJUnitRunner > /tmp/inst.txt 2>&1
 echo "=====RESULT"; grep -vE "INSTRUMENTATION_STATUS: (id|numtests|current|stream)=|^$" /tmp/inst.txt | tail -150
 echo "=====CRASH"; adb logcat -d -b crash | tail -60
-echo "=====OUT"; adb logcat -d -s System.out | tail -20; cat /tmp/server.txt | tail -5
+echo "=====OUT"; adb logcat -d -s System.out | tail -60; cat /tmp/server.txt | tail -5
 pip install -q pillow > /dev/null 2>&1; mkdir -p /tmp/shots
 for f in $(adb shell run-as com.streambox.app ls files/shots | tr -d '\r'); do adb exec-out run-as com.streambox.app cat files/shots/$f > /tmp/shots/$f; done
 python3 - <<'PY'
