@@ -149,7 +149,11 @@ class LiveTap(http: OkHttpClient, private var url: String, private val dir: File
         while (!closed) {
             val n = input.read(b)
             if (n < 0) throw IOException("the stream stopped")
-            if (first && n > 0) { if (b[0] != 0x47.toByte()) throw NotTs(); first = false }
+            if (first && n > 0) {
+                if (b[0] != 0x47.toByte()) throw NotTs()
+                first = false
+                r.body!!.source().timeout().timeout(8, TimeUnit.SECONDS) // it has begun, so from here on silence means it's gone
+            }
             feed(b, n)
         }
     }
