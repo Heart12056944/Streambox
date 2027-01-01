@@ -82,7 +82,7 @@ class SmokeTest {
         assertEquals(Triple("NHL 02", "Dallas Stars @ Ottawa Senators", 720L), ev("NHL 02 : Dallas Stars @ Ottawa Senators @ 07:00 PM ET"))
         assertEquals(Triple("NHL 02", "Dallas Stars vs Ottawa Senators", 2160L), ev("NHL 02 | Dallas Stars vs Ottawa Senators (Dec 30 7PM EST)"))
         assertEquals(Triple("NFL 3", "Lions at Bears 7:00 PM", null), ev("NFL 3: Lions at Bears 7:00 PM")) // no zone: no guess
-        assertEquals(Triple("NHL 14", "", null), ev("NHL 14 :")); assertNull(ev("TSN 4")); assertNull(ev("Sports 1 : FHD")); assertNull(ev("CTV Vancouver"))
+        assertEquals(noon + 43_200 + 900, channelEvent("NHL 05 : Dallas Stars @ Ottawa Senators @ 00:15 UTC", noon + 42_000)?.start); assertEquals(Triple("NHL 14", "", null), ev("NHL 14 :")); assertNull(ev("TSN 4")); assertNull(ev("Sports 1 : FHD")); assertNull(ev("CTV Vancouver"))
         val g = channelEvent("NHL 07 : Utah Mammoth @ Vancouver Canucks", noon)!!
         assertTrue(g.sameGame("NHL Hockey : Utah Mammoth at Vancouver Canucks")); assertFalse(g.sameGame("NHL Hockey : Utah Mammoth at Calgary Flames"))
         assertEquals(23, Updates.buildNumber("build-23")); assertNull(Updates.buildNumber("v1"))
@@ -300,33 +300,33 @@ class SmokeTest {
         assertEquals(listOf(3000L, 6000L, 10000L, 15000L, 15000L), (1..5).map { com.streambox.app.player.Patience.hold(it, false) }); assertEquals(8000L, com.streambox.app.player.Patience.hold(1, true))
         val fmt = Repo.prefs.liveFormat; Repo.prefs.liveLayout = "list"
         try {
-            get("/weak?stall=0&kbps=0&var=0"); get("/reset"); home(); tap("LIVE TV"); tap("Sports")
+            get("/weak?stall=0&kbps=0&var=0"); get("/reset"); 
             // Weak Wi-Fi on: begins further back, so ten seconds of nothing doesn't show
             Repo.prefs.weakWifi = true; Repo.prefs.liveFormat = "m3u8"
             fun play(n: Int, f: String): com.streambox.app.player.PlayerController {
-                val cl = Repo.client("t1")!!; val item = PlayItem("live", "$n", "Hockey Channel $n", null, cl.liveUrl("$n", f), favType = "live")
-                val c = PlayerController.active; if (c != null) main { c.playItem(item) } else { tap("Hockey Channel $n") }
+                if (PlayerController.active != null) { d.pressBack(); until("left") { PlayerController.active == null } }
+                Repo.prefs.liveFormat = f; home(); tap("LIVE TV"); tap("Sports"); tap("Hockey Channel $n")
                 until("plays $n") { PlayerController.active?.let { it.current?.id == "$n" && it.isPlaying } == true }; return PlayerController.active!!
             }
-            val c = play(2, "m3u8"); until("enough saved", 40000) { main { c.live.ahead() } > 15_000 && c.isPlaying }; assertEquals(0L, main { c.live.behind() })
+            var c = play(2, "m3u8"); until("enough saved", 40000) { main { c.live.ahead() } > 15_000 && c.isPlaying }; assertEquals(0L, main { c.live.behind() })
             get("/weak?stall=10"); val a = main { c.live.position() }; Thread.sleep(9500); val m = main { c.live.position() } - a; println("WEAK stall moved $m ahead ${main { c.live.ahead() }}"); assertTrue("rode it out: $m", m > 8000); assertTrue(c.isPlaying); shot("85_weak"); Thread.sleep(5000); assertTrue(c.isPlaying); assertNull(c.error)
             // Sent as it happens: plays a touch slower until there's enough
-            get("/allts?on=1"); play(3, "ts"); until("a touch slower", 8000) { main { c.player.playbackParameters.speed } == 0.95f }; Repo.prefs.weakWifi = false; until("usual speed", 6000) { main { c.player.playbackParameters.speed } == 1f }
+            get("/allts?on=1"); c = play(3, "ts"); until("a touch slower", 8000) { main { c.player.playbackParameters.speed } == 0.95f }; Repo.prefs.weakWifi = false; until("usual speed", 6000) { main { c.player.playbackParameters.speed } == 1f }
             // A connection that goes silent is replaced
             Thread.sleep(3000); val before = main { c.live.live() }; get("/weak?dead=1"); until("froze", 15000) { !c.isPlaying }; until("back by itself", 25000) { c.isPlaying }; Thread.sleep(3000); assertTrue(c.isPlaying); assertTrue(main { c.live.live() } > before); assertEquals("one connection", 1, get("/conns").trim('[').substringBefore(',').toInt())
             // Several qualities: down when it's slow, up again when it's not
-            get("/weak?var=1"); play(4, "m3u8"); 
+            get("/weak?var=1"); c = play(4, "m3u8"); 
             val h = { main { c.player.videoSize.height } }
             until("high") { h() == 360 }; get("/weak?kbps=500"); until("goes down", 70000) { h() == 180 && c.isPlaying }; shot("86_low"); get("/weak?kbps=0"); until("goes up", 70000) { h() == 360 && c.isPlaying }; assertNull(c.error); get("/weak?var=0")
             // Cut off halfway through a piece: the rest is fetched, not all of it again
-            get("/weak?kbps=1500"); play(5, "m3u8"); Thread.sleep(6000); get("/reset"); get("/weak?dead=1"); until("asks for the rest", 25000) { Regex("from [1-9]").containsMatchIn(get("/stats")) }; get("/weak?kbps=0"); until("plays on", 25000) { c.isPlaying }
+            get("/weak?kbps=1500"); c = play(5, "m3u8"); Thread.sleep(6000); get("/reset"); get("/weak?dead=1"); until("asks for the rest", 25000) { Regex("from [1-9]").containsMatchIn(get("/stats")) }; get("/weak?kbps=0"); until("plays on", 25000) { c.isPlaying }
             d.pressBack(); until("left") { PlayerController.active == null }
             // A movie outlives its connection
             get("/weak?kbps=4000"); home(); tap("Search everything"); type("hockey movie"); tap("★ 7.5"); tapExact("Play"); until("movie") { PlayerController.active?.isPlaying == true }; val v = PlayerController.active!!; get("/weak?dead=1"); Thread.sleep(2000); get("/weak?kbps=0")
             until("loads on", 60000) { main { v.player.bufferedPosition } > 60_000 }; until("plays") { v.isPlaying }; assertNull(v.error); println("WEAK movie loaded to ${main { v.player.bufferedPosition }}"); d.pressBack()
         } finally { get("/weak?stall=0&kbps=0&var=0"); get("/allts"); Repo.prefs.weakWifi = false; Repo.prefs.liveFormat = fmt }
         // The switch
-        home(); desc("Settings")!!.click(); see("Weak Wi-Fi").click(); until("on") { Repo.prefs.weakWifi }; shot("87_settings"); see("Weak Wi-Fi").click(); until("off") { !Repo.prefs.weakWifi }
+        home(); desc("Settings")!!.click(); see("24-hour clock"); repeat(3) { d.swipe(d.displayWidth / 2, d.displayHeight * 3 / 4, d.displayWidth / 2, d.displayHeight / 4, 30); Thread.sleep(500) }; see("Weak Wi-Fi").click(); until("on") { Repo.prefs.weakWifi }; shot("87_settings"); see("Weak Wi-Fi").click(); until("off") { !Repo.prefs.weakWifi }
     }
 
     @Test fun k_live_rewind() {

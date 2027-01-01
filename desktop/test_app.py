@@ -135,6 +135,8 @@ weak("nohls=1"); w.play_channel(ch["3"]); until("saving up", lambda: s.saving, 1
 weak("stall=6"); m = moved(5.5); assert m > 4500, m; weak("nohls=0"); w.store.set("weak_wifi", False)
 # off: a connection that goes silent is replaced, and it waits for more after each freeze
 w.play_channel(ch["4"]); until("plays", lambda: s.playing); QTest.qWait(4000); assert s.ahead() < 9000; weak("dead=1"); s.freezes = []; until("noticed", lambda: s.saving, 15); until("back by itself", lambda: s.playing and not s.saving, 25); until("moving again", lambda: moved(2) > 1700, 15); assert len(s.freezes) == 1; assert get("/conns")[0] == 1
+# the channel's own clock starts over 48 seconds in
+w.play_channel(ch["1"]); until("plays", lambda: s.playing); QTest.qWait(42_000); until("the jump is noticed", lambda: s.saved.cuts, 20); until("plays past it", lambda: s.byte > 0 and s.playing, 20); assert moved(5) > 3500, s.at; assert s.behind() == 0 and get("/conns") [0] == 1
 # several qualities: down when it's slow, up when it's fast, on over a cut
 weak("var=1"); w.store.set("weak_wifi", True); w.play_channel(ch["6"]); until("starts low", lambda: s.playing and size() == 320); until("goes up", lambda: s.playing and size() == 640, 60); shot("52_high"); weak("kbps=500"); until("goes down", lambda: s.playing and size() == 320, 90); assert moved(5) > 3500; shot("53_low"); weak("kbps=0&var=0"); w.store.set("weak_wifi", False)
 # a movie carries on when its connection goes

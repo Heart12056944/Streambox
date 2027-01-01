@@ -72,7 +72,9 @@ fun channelEvent(name: String, now: Long = nowSec()): ChannelEvent? {
     if (half.isNotEmpty()) { if (hour !in 1..12) return plain; hour = hour % 12 + if (half == "PM") 12 else 0 }
     val minute = c.groupValues[2].ifEmpty { "0" }.toInt()
     if (hour > 23 || minute > 59) return plain
-    val start = day.atTime(LocalTime.of(hour, minute)).atZone(zone).toEpochSecond()
+    val said = day.atTime(LocalTime.of(hour, minute)).atZone(zone)
+    // No date, and long past: late in the evening, a game just after midnight
+    val start = (if (date == null && said.toEpochSecond() < now - 18 * 3600) said.plusDays(1) else said).toEpochSecond()
     var title = raw.replace(c.value, " ")
     date?.let { title = title.replace(it.value, " ") }
     title = title.replace(Regex("\\(\\s*\\)|\\[\\s*]"), " ").replace(Regex("\\s+"), " ").trim(' ', '@', '|', ':', '-', '–', ',', '(', ')')

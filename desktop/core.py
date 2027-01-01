@@ -670,7 +670,7 @@ class Saved:
         self.more = threading.Condition()
         self.old, self.new, self.start, self.end = [], bytearray(), 0, 0     # old: (first byte, size, file)
         self.marks, self.clock, self.pcr, self.pid, self.noted, self.closed, self.count = [], 0, None, None, -1, False, 0
-        self.cuts = []      # where the kind of picture changes: (clock, byte)
+        self.cuts = []      # where the player has to start afresh: another kind of picture, or time (clock, byte)
 
     def add(self, d):
         with self.more:
@@ -705,8 +705,14 @@ class Saved:
             self.pid = pid
             v = (d[i + 6] << 25 | d[i + 7] << 17 | d[i + 8] << 9 | d[i + 9] << 1 | d[i + 10] >> 7) // 90
             step = v - self.pcr if self.pcr is not None else 0
-            self.clock += step if 0 <= step <= 10_000 else 40      # the channel's clock can start over
             self.pcr = v
+            if 0 <= step <= 10_000:
+                self.clock += step
+            else:       # the channel's clock started over, and the player would wait for the old time to come round
+                self.clock += 40
+                self.noted = self.clock
+                self.marks.append((self.clock, self.end + i, True))
+                self.cuts.append((self.clock, self.end + i))
         key = bool(flags & 0x40) and pid == self.pid
         if key or self.clock - self.noted >= 500 or self.noted < 0:
             self.marks.append((self.clock, self.end + i, key))

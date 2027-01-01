@@ -309,8 +309,6 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit, onFireTv: () -> Unit)
                 Text(label, color = Color.White, fontSize = 16.sp)
             }
         }
-        var weak by remember { mutableStateOf(Repo.prefs.weakWifi) }
-        OptionRow("Weak Wi-Fi", "Plays live channels about 20 to 30 seconds behind, so short dropouts don't freeze the picture. Goals come that much later, and alerts or messages may tell you first.", weak) { weak = it; Repo.prefs.weakWifi = it }
         Header("Display")
         Row(
             Modifier.fillMaxWidth().clickable { use24h = !use24h; Repo.prefs.use24h = use24h }.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -344,6 +342,8 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit, onFireTv: () -> Unit)
             runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
         }
         UpdateRow(version)
+        var weak by remember { mutableStateOf(Repo.prefs.weakWifi) }
+        OptionRow("Weak Wi-Fi", "Plays live channels about 20 to 30 seconds behind, so short dropouts don't freeze the picture. Goals come that much later, and alerts or messages may tell you first.", weak) { weak = it; Repo.prefs.weakWifi = it }
         var mini by remember { mutableStateOf(Repo.prefs.miniPlayer) }
         OptionRow("Keep playing when you go back", "Leaves what you're watching in a small window. It goes on using your provider's connections until you stop it.", mini) { mini = it; Repo.prefs.miniPlayer = it }
         if (!Tv.on) {

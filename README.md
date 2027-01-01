@@ -44,6 +44,14 @@ Programs that haven't started are queued: the place switches to each one when it
 
 Inside multiscreen, the guide opens under the pictures and changes the one you're on.
 
+## On a poor connection
+
+- **Weak Wi-Fi** (Settings, off to begin with) plays live channels up to about 20 to 30 seconds behind, so short dropouts don't show. Channels your provider only sends as they happen get there little by little: the phone and TV play 5% slower for a few minutes, and the PC waits some seconds first.
+- After a freeze it saves up more before going on, each time a little longer.
+- A connection that goes silent is replaced after about 8 seconds, and a movie carries on from where it was.
+- Channels sent in several qualities go down when the connection can't keep up, and back up when it can. Most providers list the qualities as separate channels instead; then pick the SD or HD one.
+- Movies load minutes ahead, as far as there's memory for it.
+
 ## Pausing and rewinding live channels
 
 Live channels can be paused, rewound and fast-forwarded, as far back as when you opened the channel (within the space there is). The app saves the channel to temporary storage as it plays, over the one connection it already has, and deletes it when you leave.

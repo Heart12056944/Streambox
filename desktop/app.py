@@ -427,6 +427,9 @@ class Screen(QWidget):
         self.jump.timeout.connect(lambda: self.want is not None and self.go_to(self.want))
         self.again = QTimer(self, singleShot=True)
         self.again.timeout.connect(lambda: self.item and self._begin())
+        self.cross = QTimer(self, interval=200)
+        self.cross.timeout.connect(self._cross)
+        self.edge = -1
         self.watch = QTimer(self, interval=1000)
         self.watch.timeout.connect(self._check)
         self.tries = 0
@@ -573,6 +576,7 @@ class Screen(QWidget):
             self.saving = 0
             self.say("")
         self.at, self.was, self.byte, self.still = t0, None, at, 0
+        self.cross.stop()
         self.player.setSource(QUrl(f"{self.link}?at={at}"))
         self.player.pause() if paused else self.player.play()
 
@@ -613,16 +617,23 @@ class Screen(QWidget):
                 self.start_at = 0
         elif s == QMediaPlayer.EndOfMedia and self.item:
             if self.item["kind"] == "live":
-                cut = self.saved and self.saved.cut_after(self.byte)
-                if cut:     # another quality from here
-                    item = self.item
-                    QTimer.singleShot(0, lambda: self.item is item and self.saved and self._show_from(*cut))
-                else:
-                    self._trouble("the stream stopped")
+                self._trouble("the stream stopped")
             elif self._cut_short():
                 self._trouble("the connection was lost")
             else:
                 self.ended.emit()
+
+    def _cross(self):
+        """Once what came before the cut has played out, goes on with what's after it."""
+        self.follow()
+        if not self.saved:
+            return self.cross.stop()
+        if self.at == self.edge and self.player.playbackState() != QMediaPlayer.PausedState:
+            self.cross.stop()
+            cut = self.saved.cut_after(self.byte)
+            if cut:
+                self._show_from(*cut)
+        self.edge = self.at
 
     def _cut_short(self):
         """A movie whose connection ended before the movie did."""
@@ -630,7 +641,12 @@ class Screen(QWidget):
         return bool(a and a.end and a.at < a.end and self.player.position() < self.player.duration() - 10_000)
 
     def _trouble(self, text):
-        if not self.item or self.again.isActive():
+        if not self.item or self.again.isActive() or self.cross.isActive():
+            return
+        if self.saved and self.saved.cut_after(self.byte):      # not trouble: the player starts afresh from there
+            self.follow()
+            self.edge = self.at
+            self.cross.start()
             return
         why = self.app.relay.error(self.key) if self.key else ""
         at = max(self.player.position(), self.start_at)
@@ -661,6 +677,7 @@ class Screen(QWidget):
         self.watch.stop()
         self.jump.stop()
         self.again.stop()
+        self.cross.stop()
         self.want = None
         self.saving = 0
         self.item = None
