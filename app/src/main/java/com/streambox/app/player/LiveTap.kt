@@ -57,7 +57,7 @@ class LiveTap(http: OkHttpClient, private var url: String, private val dir: File
     private val lock = Object()
     private val chunks = ArrayDeque<Chunk>()
     private val marks = ArrayList<Mark>()
-    private val breaks = ArrayList<Mark>() // where the channel's own clock jumped, such as after reconnecting
+    private val breaks = ArrayList<Mark>() // where the channel's own clock jumped, such as after reconnecting, or with key where the quality changes
     @Volatile var disk = disk
     @Volatile var closed = false
         private set
@@ -253,7 +253,7 @@ class LiveTap(http: OkHttpClient, private var url: String, private val dir: File
     private fun cut() = synchronized(lock) {
         carry = 0; pid = -1
         clock += 40; noted = clock
-        breaks += Mark(clock, end, false); marks += Mark(clock, end, true)
+        breaks += Mark(clock, end, true); marks += Mark(clock, end, true)
     }
 
     // ---------- Saving it ----------
@@ -395,7 +395,10 @@ class LiveShift(private val player: ExoPlayer, private val onFail: (code: Int?) 
                 if (state == Player.STATE_READY && lag == 0L) lag = (t.clock - at()).coerceIn(2_000, FURTHEST)
                 if (state == Player.STATE_ENDED) { // a jump in the channel's clock, or a place that's no longer kept
                     val next = t.breakAfter(from.at)
-                    if (next != null && next.time >= t.begin) open(next) else seek(t.begin)
+                    if (next != null && next.time >= t.begin) {
+                        if (next.key) player.stop() // another size: some decoders would draw it in a corner of the last one
+                        open(next)
+                    } else seek(t.begin)
                 }
             }
         })
