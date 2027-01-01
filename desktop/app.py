@@ -1292,6 +1292,8 @@ class Small(QWidget):
             self.move(at.x() - self.width() - 24, at.y() - self.height() - 60)
         else:
             self.move(self.app.store.get("small_x"), self.app.store.get("small_y"))
+            on = next((z.availableGeometry() for z in QApplication.screens() if z.availableGeometry().contains(self.pos())), self.app.screen().availableGeometry())
+            self.move(max(on.left(), min(self.x(), on.right() - self.width() - 8)), max(on.top(), min(self.y(), on.bottom() - self.height() - 8)))
         self.page = page
         self.move_to(self.lay, page)
         self.swap.setVisible(isinstance(page, MultiPage))

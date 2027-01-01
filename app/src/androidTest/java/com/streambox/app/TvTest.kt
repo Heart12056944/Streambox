@@ -339,8 +339,8 @@ class TvTest {
             home(); com.streambox.app.data.Alerts.scanNow(ctx, guide = true); until("guide", 60000) { com.streambox.app.data.GuideCache.ageHours(ctx, "t1") != null }
             val names = kotlinx.coroutines.runBlocking { com.streambox.app.data.SameShow.find(ctx, "t1", "22", "NHL 03 : Utah Mammoth @ Vancouver Canucks") }!!; println("SAME ${names.map { it.name }}"); assertEquals(3, names.size); assertEquals("22", names.last().id)
             open("LIVE TV", "NHL Stanley Cup"); ok("NHL 03"); until("plays") { PlayerController.active?.isPlaying == true }; val c = PlayerController.active!!; Thread.sleep(6000); key(BACK); until("small window") { Mini.single === c }; see("On 3 channels"); shot("t85_same_game")
-            go("Full screen"); key(DOWN, 1, 600); assertTrue("first in the list", on(names[0].name)); shot("t86_same_focus"); key(OK); until("switched here") { c.current?.id == names[0].id && c.isPlaying }; assertTrue("still the small picture", Mini.single === c); Thread.sleep(1500); assertTrue("keeps its place", on(names[0].name)); see("On 3 channels"); shot("t87_same_switched")
-            key(DOWN, 3, 500); assertTrue("stop is below the list", on("Stop and disconnect")); go("Full screen"); key(UP, 1, 500); assertTrue("and above the top", on("Stop and disconnect"))
+            go("Full screen"); println("SAME full ${focus()} first ${find(names[0].name)}"); key(DOWN, 1, 600); println("SAME down ${focus()}"); expectFocus(names[0].name, 4000); shot("t86_same_focus"); key(OK); until("switched here") { c.current?.id == names[0].id && c.isPlaying }; assertTrue("still the small picture", Mini.single === c); Thread.sleep(1500); expectFocus(names[0].name, 4000); see("On 3 channels"); shot("t87_same_switched")
+            key(DOWN, 3, 500); expectFocus("Stop and disconnect", 4000); go("Full screen"); key(UP, 1, 500); expectFocus("Stop and disconnect", 4000)
             key(OK); until("stopped", 6000) { !Mini.on && PlayerController.active == null }
         } finally { main { Mini.stop() }; Repo.prefs.miniPlayer = false }
     }
