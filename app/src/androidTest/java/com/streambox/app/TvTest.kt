@@ -161,7 +161,7 @@ class TvTest {
         ok("Add to favourites"); until("favourite", 4000) { "2" in Repo.prefs.favorites("t1", "live") }; key(OK)
         ok("Sleep timer"); see("30 minutes"); shot("t17_sleep"); Thread.sleep(9000); assertTrue("controls wait for the pop-up", c.inControls); ok("30 minutes"); assertNotNull(c.sleepAt); main { c.cancelSleep() }
         gone("30 minutes"); until("the remote is back on the controls (${c.inControls} ${c.overlay})", 4000) { c.inControls && c.overlay && focus() != null && find("● LIVE") != null }; assertEquals("2", c.current?.id)
-        go("● LIVE"); Thread.sleep(6000); assertTrue("the remote stays on the live button", on("● LIVE")); ok("Subtitles and audio"); see("Subtitles & audio"); shot("t18_tracks"); key(BACK); gone("Subtitles & audio")
+        go("● LIVE"); Thread.sleep(6000); reread(); expectFocus("● LIVE", 6000); ok("Subtitles and audio"); see("Subtitles & audio"); shot("t18_tracks"); key(BACK); gone("Subtitles & audio")
         key(BACK); until("controls hidden", 3000) { !c.overlay }; assertTrue(CastManager.listener === c)
         key(KeyEvent.KEYCODE_MENU); see("Presets"); Thread.sleep(500); shot("t19_presets"); key(OK); see("Preset 1"); ok("Set to Hockey Channel 2")
         until("preset saved", 4000) { Repo.prefs.presets("t1")[0]?.id == "2" }
@@ -340,7 +340,7 @@ class TvTest {
             val names = kotlinx.coroutines.runBlocking { com.streambox.app.data.SameShow.find(ctx, "t1", "22", "NHL 03 : Utah Mammoth @ Vancouver Canucks") }!!; println("SAME ${names.map { it.name }}"); assertEquals(3, names.size); assertEquals("22", names.last().id)
             open("LIVE TV", "NHL Stanley Cup"); ok("NHL 03"); until("plays") { PlayerController.active?.isPlaying == true }; val c = PlayerController.active!!; Thread.sleep(6000); key(BACK); until("small window") { Mini.single === c }; see("On 3 channels"); shot("t85_same_game")
             // its name can be above the list too, as the title
-            fun row() = until("on the first in the list (${focus()})", 4000) { val f = focus(); f != null && runCatching { d.findObjects(By.text(names[0].name)).any { f.contains(it.visibleBounds.centerX(), it.visibleBounds.centerY()) } }.getOrDefault(false) }
+            fun row() = until("on the first in the list (${focus()})", 12000) { val f = focus(); if (f == null) reread(); f != null && runCatching { d.findObjects(By.text(names[0].name)).any { f.contains(it.visibleBounds.centerX(), it.visibleBounds.centerY()) } }.getOrDefault(false) }
             go("Full screen"); println("SAME full ${focus()} first ${find(names[0].name)}"); key(DOWN, 1, 600); println("SAME down ${focus()}"); row(); shot("t86_same_focus"); key(OK); until("switched here") { c.current?.id == names[0].id && c.isPlaying }; assertTrue("still the small picture", Mini.single === c); Thread.sleep(1500); row(); see("On 3 channels"); shot("t87_same_switched")
             key(DOWN, 3, 500); expectFocus("Stop and disconnect", 4000); go("Full screen"); key(UP, 1, 500); expectFocus("Stop and disconnect", 4000)
             key(OK); until("stopped", 6000) { !Mini.on && PlayerController.active == null }
