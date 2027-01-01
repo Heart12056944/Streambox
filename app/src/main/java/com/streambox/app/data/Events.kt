@@ -23,7 +23,7 @@ class ChannelEvent(val label: String, val title: String, val start: Long?) {
 }
 
 private val versus = Regex("\\s+(?:@|vs?\\.?|at)\\s+", RegexOption.IGNORE_CASE)
-private val numbered = Regex("^(.{1,30}?\\d{1,3})\\s*[:|\\-–]\\s*(.*)$")
+private val numbered = Regex("^(.{1,30}?\\d{1,3})\\s*[:|\\-–—]\\s*(.*)$")
 private const val ZONES = "ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|GMT|UTC|UK|BST|CET|CEST"
 private val clock = Regex("\\b(\\d{1,2})(?::(\\d{2}))?\\s*([AP]M)?\\s*\\(?($ZONES)\\b\\)?", RegexOption.IGNORE_CASE)
 private const val MONTHS = "Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec"
@@ -77,7 +77,7 @@ fun channelEvent(name: String, now: Long = nowSec()): ChannelEvent? {
     val start = (if (date == null && said.toEpochSecond() < now - 18 * 3600) said.plusDays(1) else said).toEpochSecond()
     var title = raw.replace(c.value, " ")
     date?.let { title = title.replace(it.value, " ") }
-    title = title.replace(Regex("\\(\\s*\\)|\\[\\s*]"), " ").replace(Regex("\\s+"), " ").trim(' ', '@', '|', ':', '-', '–', ',', '(', ')')
+    title = title.replace(Regex("\\(\\s*\\)|\\[\\s*]"), " ").replace(Regex("\\s+"), " ").trim(' ', '@', '|', ':', '-', '–', '—', ',', '(', ')')
     return ChannelEvent(label, title.ifEmpty { raw }, start.takeIf { it + 5 * 3600 > now })
 }
 

@@ -11,9 +11,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Icon
@@ -23,6 +26,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -41,7 +47,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import com.streambox.app.data.GuideCache
+import com.streambox.app.data.LiveStream
 import com.streambox.app.data.Repo
+import com.streambox.app.data.SameShow
 import com.streambox.app.data.nowSec
 import com.streambox.app.ui.Pal
 import kotlinx.coroutines.delay
@@ -236,16 +245,56 @@ fun MiniPanel(modifier: Modifier) {
         Text("Playing now", color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
         Pictures(Modifier)
         Text(title(), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 8.dp))
-        PanelButton("Full screen") { Mini.open(ctx) }
+        val stop = remember { FocusRequester() }
+        // Up from the top goes round to Stop, as there can be a long list on the way down
+        PanelButton("Full screen", modifier = Modifier.focusProperties { up = stop }) { Mini.open(ctx) }
+        AlsoOn(Modifier.weight(1f, fill = false))
         if ((Mini.multi?.screens?.size ?: 0) > 1) PanelButton("Swap pictures") { Mini.multi?.swapNext() }
-        PanelButton("Stop and disconnect", Pal.Red) { Mini.stop() }
+        PanelButton("Stop and disconnect", Pal.Red, Modifier.focusRequester(stop)) { Mini.stop() }
+    }
+}
+
+/** Every channel with the same thing on as the one you're hearing. Choosing one puts it in the small picture. */
+@Composable
+private fun AlsoOn(modifier: Modifier) {
+    val ctx = LocalContext.current
+    val m = Mini.multi; val s = Mini.single
+    val pid = m?.pid ?: s?.pid ?: return
+    val (id, name) = (if (m != null) m.screens.getOrNull(m.sound)?.channel?.let { it.id to it.name } else s?.current?.takeIf { it.kind == "live" }?.let { it.id to it.name }) ?: return
+    val version by GuideCache.version.collectAsState()
+    var minute by remember { mutableLongStateOf(nowSec() / 60) }
+    LaunchedEffect(Unit) { while (true) { delay(5000); minute = nowSec() / 60 } }
+    var looked by remember { mutableStateOf(false) }
+    val found by produceState<List<LiveStream>?>(null, pid, id, version, minute) { value = SameShow.find(ctx, pid, id, name); looked = true }
+    val list = found?.takeIf { l -> l.any { it.id == id } } ?: emptyList()
+    val note = when {
+        !looked -> "Looking for other channels…"
+        found == null -> "No guide for this channel"
+        list.size < 2 -> "Not on any other channel"
+        else -> "On ${list.size} channels"
+    }
+    Column(modifier.padding(bottom = 6.dp)) {
+        Text(note, color = Pal.Muted, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp, top = 2.dp, bottom = 4.dp))
+        if (list.size > 1) LazyColumn(Modifier.clip(RoundedCornerShape(8.dp)).background(Color(0xFF1A1A1A))) {
+            items(list, key = { it.id }) { ch ->
+                val on = ch.id == id
+                Row(Modifier.fillMaxWidth().clickable {
+                    if (on) Mini.open(ctx)
+                    else if (m != null) m.put(m.sound, ch.preset(), null)
+                    else Repo.client(pid)?.let { s?.playItem(PlayItem("live", ch.id, ch.name, ch.icon, it.liveUrl(ch.id, Repo.prefs.liveFormat), favType = "live")) }
+                }.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(ch.name, color = if (on) Pal.Blue else Color.White, fontSize = 14.sp, maxLines = 1, modifier = Modifier.weight(1f).basicMarquee(iterations = Int.MAX_VALUE))
+                    if (on) Icon(Icons.Filled.PlayArrow, "Playing here", tint = Pal.Blue, modifier = Modifier.padding(start = 6.dp).size(16.dp))
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun PanelButton(text: String, color: Color = Color.White, onClick: () -> Unit) = Text(
+private fun PanelButton(text: String, color: Color = Color.White, modifier: Modifier = Modifier, onClick: () -> Unit) = Text(
     text, color = color, fontSize = 16.sp,
-    modifier = Modifier.padding(bottom = 6.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0xFF242424)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
+    modifier = modifier.padding(bottom = 6.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Color(0xFF242424)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 11.dp),
 )
 
 /** Whether backing out of [a] should leave the picture in the small window: there has to be a page behind it to show it on. */

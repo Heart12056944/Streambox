@@ -122,6 +122,21 @@ M.swap(0, 2); assert [z["ch"] for z in M.places] == ["3", "2", "4"]; was = list(
 M.hear(0); S.swap.click(); assert [z["ch"] for z in M.places] == ["2", "3", "4"] and M.heard == 1 and [z.sound.isMuted() for z in M.screens] == [True, False, True]
 now = time.time(); M.put(0, "5", (now + 4, now + 900, "Soon")); until("asks in the small window", lambda: M.ask.isVisible() and M.ask.window() is S); until("queue still switches", lambda: M.places[0]["ch"] == "5"); assert place(ch["6"]) == ["5", "3", "4", "6"]; until("four", lambda: all(z.playing for z in M.screens))
 w.go("multi"); assert not S.isVisible() and w.pages.currentWidget() is M and M.area.window() is w; QTest.qWait(500); assert all(z.playing for z in M.screens); shot("34_back"); until("pictures back at full size", lambda: all(lit(z) > 4 for z in M.screens)); w.escape(); M.screens[0].double.emit(); assert w.pages.currentWidget() is M and not S.isVisible()
+# the channels with the same game on, beside the picture
+same = lambda a, b: core.same_game(core.game_in(a), core.game_in(b))
+assert core.game_in("NHL 02 : Boston Bruins at Chicago Blackhawks — 3:00 PM ET, 01 Jan") == (["boston", "bruins"], ["chicago", "blackhawks"])
+G = "Boston Bruins at Chicago Blackhawks"
+for x in ("NHL Hockey : Boston Bruins at Chicago Blackhawks", "Chicago Blackhawks vs. Boston Bruins", "Bruins @ Blackhawks (HD)", "NHL 02 : Boston Bruins at Chicago Blackhawks — 3:00 PM ET, 01 Jan", "US| NHL: Boston vs Chicago Blackhawks"): assert same(G, x), x
+for x in ("Boston Celtics at Chicago Bulls", "Boston Bruins at Chicago Wolves", "Boston at Chicago", "Florida Panthers at Nashville Predators"): assert not same(G, x), x
+assert same("NY Rangers at LA Kings", "New York Rangers at Los Angeles Kings") and not same("Carolina Panthers at New York Jets", "Florida Panthers at Winnipeg Jets") and not same("Manchester United vs Leeds United", "Newcastle United vs West Ham United") and core.game_in("The Office") is None
+w.escape(); w.close_player(); until("hung up", lambda: get("/conns")[0] == 0)
+def on_now(t): return [c["_id"] for c in w.channels if any(a <= time.time() < b and x == t for a, b, x in w.guide.for_channel(c))]
+game = on_now("NHL Hockey : Utah Mammoth at Vancouver Canucks") + ["22"]; assert len(game) == 3, game
+listed = lambda: [S.also.item(k).data(app.Qt.UserRole) for k in range(S.also.count())]; row = lambda i: S.also.item(listed().index(i))
+get("/connsreset"); w.play_channel(ch["22"]); until("plays", lambda: s.playing); w.escape(); until("the other channels", lambda: listed() == game); assert S.also.isVisible() and row("22").text().startswith("▶") and S.note.text() == "On 3 channels", S.note.text(); QTest.qWait(900); shot("34_same_game"); S.grab().save(str(SHOTS / "35_same_game.png"))
+S.also.itemClicked.emit(row(game[0])); until("switched", lambda: w.player.item["id"] == game[0] and s.playing); assert S.isVisible() and listed() == game and row(game[0]).text().startswith("▶") and not row("22").text().startswith("▶"); assert get("/conns") == [1, 1], get("/conns"); until("a picture", lambda: lit(s) > 4)
+S.also.itemClicked.emit(row(game[0])); assert not S.isVisible() and w.pages.currentWidget() is w.player; w.close_player()
+M.show_places([]); w.open_multi(core.put_place(core.put_place([], 0, "22"), 1, next(c for c in "12345678" if c not in game))); until("two", lambda: len(M.screens) == 2 and all(z.playing for z in M.screens)); M.hear(0); w.escape(); until("for the one you hear", lambda: listed() == game); S.also.itemClicked.emit(row(game[1])); until("that place switched", lambda: M.places[0]["ch"] == game[1] and all(z.playing for z in M.screens)); assert len(M.places) == 2 and S.isVisible(); w.show_player(M)
 w.escape(); w.close_player(); until("all hung up", lambda: get("/conns")[0] == 0); assert not S.isVisible() and not M.places; w.store.set("small", False)
 # ----- poor connections -----
 w.go("live"); weak = lambda x: get("/weak?" + x); weak("stall=0&kbps=0&var=0&nohls=0"); get("/connsreset"); size = lambda: s.sink.videoFrame().width()

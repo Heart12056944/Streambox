@@ -98,6 +98,69 @@ def name_event(name):
     return m[1].strip(), title
 
 
+# Finding every channel with the same thing on. Kept in step with SameShow.kt in the phone and TV app.
+
+_MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+_BETWEEN = re.compile(r"\s*@\s*|\s+(?:vs?\.?|at)\s+", re.I)
+_PARTS = re.compile(r"\s*[|–—]\s*|\s+-\s+|\s*:\s+|,\s+")
+_EXTRAS = re.compile(
+    r"\([^)]*\)|\[[^\]]*\]|\b(?:[UF]?HD|SD|[48]K|HEVC|\d{2}FPS)\b"
+    r"|\b\d{1,2}(?::\d{2}\s*(?:[AP]M)?|\s*[AP]M)(?:\s*(?:ET|EST|EDT|CT|CST|CDT|MT|MST|MDT|PT|PST|PDT|GMT|UTC|UK|BST|CET|CEST))?\b"
+    rf"|\b{_MONTH}[a-z]*\.?\s+\d{{1,2}}\b|\b\d{{1,2}}\s+{_MONTH}[a-z]*\b|\b\d{{4}}-\d{{2}}-\d{{2}}\b", re.I)
+_CLUBS = {"fc", "cf", "sc", "afc", "hc", "club"}
+# Words that many teams' names end in
+_SHARED = {"united", "city", "state", "town", "county", "university", "rovers", "wanderers", "athletic"}
+# Titles that say too little to be the same show
+_VAGUE = {"nhl hockey", "nba basketball", "nfl football", "mlb baseball", "mls soccer", "college football", "college basketball", "hockey", "basketball",
+          "football", "baseball", "soccer", "sports", "live", "news", "local news", "movie", "paid programming", "programming", "to be announced", "tba",
+          "off air", "no information", "no epg info", "no data", ""}
+
+
+def game_in(title):
+    """Who's playing whom, if the title says so: 'NHL Hockey : Dallas Stars at Ottawa Senators'."""
+    halves = _BETWEEN.split(_EXTRAS.sub(" ", title), maxsplit=2)
+    if len(halves) < 2:
+        return None
+    a, b = ([w for w in ([x for x in words(p) if x not in _CLUBS] for p in _PARTS.split(h)) if w] for h in halves[:2])
+    return (a[-1], b[0]) if a and b and len(a[-1]) < 7 and len(b[0]) < 7 else None
+
+
+def _like(a, b):
+    """2: the same team. 1: could be, if the other team is surely the same."""
+    s, l = sorted((a, b), key=len)
+    if s == l or len(s) > 1 and set(s) <= set(l):
+        return 2
+    end = same_word(s[-1], l[-1]) and s[-1] not in _SHARED
+    if len(s) == 1:
+        return 2 if end else int(s[0] in l)
+    if not end:
+        return 0
+
+    def short(x, y):    # "NY Rangers" is "New York Rangers", but the Carolina Panthers aren't the Florida Panthers
+        return len(x) == 2 and len(y) > 2 and x[0] == "".join(w[0] for w in y[:-1])
+    return 2 if short(s, l) or short(l, s) else 1
+
+
+def same_game(a, b):
+    return max(_like(a[0], b[0]) + _like(a[1], b[1]), _like(a[0], b[1]) + _like(a[1], b[0])) >= 3
+
+
+def name_days(name, now):
+    """How many days from today the date in a channel's name is, or 0 if it has none."""
+    m = re.search(rf"\b({_MONTH})[a-z]*\.?\s+(\d{{1,2}})\b", name, re.I)
+    d = (m[1], m[2]) if m else None
+    if not d and (m := re.search(rf"\b(\d{{1,2}})\s+({_MONTH})", name, re.I)):
+        d = (m[2], m[1])
+    if not d:
+        return 0
+    today = datetime.fromtimestamp(now).date()
+    try:
+        days = [(datetime.strptime(f"{y} {d[0].title()} {d[1]}", "%Y %b %d").date() - today).days for y in (today.year - 1, today.year, today.year + 1)]
+    except ValueError:
+        return 0
+    return min(days, key=abs)
+
+
 # ---------- Storage ----------
 
 class Store:
@@ -438,6 +501,35 @@ class Guide:
                     hits = [(None, None, ev[1], ch)]
             out += hits
         return sorted(out, key=lambda h: (h[0] is None, h[0] or 0, h[3]["name"]))
+
+
+def same_show(guide, channels, me, epg=(), now=None):
+    """
+    Every channel showing what me is, itself included, in the provider's order. Goes by the guide and by games
+    written in channel names. epg is the channel's own listing, if the guide hasn't got it. None if what's on isn't known.
+    """
+    now = now or time.time()
+
+    def on(shows):
+        return next((t for s, e, t in shows if s <= now < e), None)
+    mine = on(guide.for_channel(me)) or on(epg)
+    games = [g for g in (mine and game_in(mine), game_in(me["name"])) if g]
+    title = words(mine or "")
+    if " ".join(title) in _VAGUE:
+        title = None
+    if not games and not title:
+        return None
+
+    def fits(ch):
+        t = on(guide.for_channel(ch))
+        if t and title and words(t) == title:
+            return True
+        g = game_in(t) if t and games else None
+        if g and any(same_game(x, g) for x in games):
+            return True
+        g = game_in(ch["name"]) if games else None
+        return bool(g and any(same_game(x, g) for x in games) and abs(name_days(ch["name"], now)) < 2)    # they meet again another day
+    return [c for c in channels if c["_id"] == me["_id"] or fits(c)][:60]
 
 
 _days = {}

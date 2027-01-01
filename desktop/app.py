@@ -18,7 +18,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QKeySe
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QApplication, QCheckBox, QComboBox, QDialog, QFileDialog, QFormLayout,
-                               QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView, QMainWindow, QMenu, QMessageBox, QPushButton,
+                               QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListView, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
                                QSizePolicy, QSlider, QStackedWidget, QStyle, QStyledItemDelegate, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 import core
@@ -45,6 +45,8 @@ QPushButton#side:checked {{ background: #2a1416; color: {RED}; font-weight: 600;
 QLineEdit, QComboBox {{ background: #1e1e1e; border: 1px solid #333; border-radius: 8px; padding: 9px; }}
 QLineEdit:focus {{ border: 1px solid {RED}; }}
 QListView {{ background: #0c0c0c; border: 0; outline: 0; }}
+QListWidget::item {{ padding: 6px 4px; }}
+QListWidget::item:hover, QListWidget::item:selected {{ background: #262626; }}
 QMenu {{ background: #242424; border: 1px solid #3a3a3a; padding: 4px; }}
 QMenu::item {{ padding: 8px 26px; border-radius: 4px; }}
 QMenu::item:selected {{ background: #7a2323; }}
@@ -1235,9 +1237,13 @@ class Small(QWidget):
         self.setWindowIcon(app.windowIcon())
         self.setStyleSheet(app.styleSheet())
         self.setObjectName("small")
-        self.lay = QVBoxLayout(self)
+        both = QHBoxLayout(self)
+        both.setContentsMargins(0, 0, 0, 0)
+        both.setSpacing(0)
+        self.lay = QVBoxLayout()
         self.lay.setContentsMargins(0, 0, 0, 0)
         self.lay.setSpacing(0)
+        both.addLayout(self.lay, 1)
         self.name = QLabel("")
         self.name.setMinimumWidth(40)
         self.name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
@@ -1247,10 +1253,25 @@ class Small(QWidget):
         row.setContentsMargins(10, 6, 8, 6)
         row.addWidget(self.name, 1)
         row.addWidget(self.swap)
-        row.addWidget(button("Open", self.back))
-        row.addWidget(button("■ Stop", app.close_player, "red"))
         self.lay.addLayout(row)
-        self.resize(app.store.get("small_w", 420), app.store.get("small_h", 290))
+        # Beside the picture: every channel with the same thing on
+        side = QWidget()
+        side.setFixedWidth(230)
+        c = QVBoxLayout(side)
+        c.setContentsMargins(8, 8, 8, 8)
+        c.addWidget(button("Full screen", self.back))
+        self.note = label("", "muted")
+        c.addWidget(self.note)
+        self.also = QListWidget()
+        self.also.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.also.setToolTip("Click a channel to switch to it. Click the one that's playing for full screen.")
+        self.also.itemClicked.connect(self.pick)
+        c.addWidget(self.also, 1)
+        c.addStretch(0)
+        c.addWidget(button("Stop and disconnect", app.close_player, "red"))
+        both.addWidget(side)
+        self.asked, self.found = None, []
+        self.resize(app.store.get("small_wide", 660), app.store.get("small_h", 290))
 
     @staticmethod
     def parts(page):
@@ -1296,6 +1317,68 @@ class Small(QWidget):
             self.name.setText(first + (f" + {len(c) - 1} more" if len(c) > 1 else ""))
         elif self.page and self.page.item:
             self.name.setText(self.page.item["name"])
+        self.name.setToolTip(self.name.text())
+        self.look()
+
+    def playing_now(self):
+        """The channel you're hearing, or None for a movie."""
+        if isinstance(self.page, MultiPage):
+            return self.app.by_id().get(self.page.places[self.page.heard]["ch"]) if self.page.places else None
+        i = self.page.item if self.page else None
+        return i["ch"] if i and i["kind"] == "live" else None
+
+    def look(self):
+        """Finds the channels with the same thing on: when the channel changes, and every minute in case the show did."""
+        ch, g = self.playing_now(), self.app.guide
+        want = (ch["_id"], int(time.time() / 60), id(g and g.shows)) if ch else None
+        if want == self.asked:
+            return
+        self.asked = want
+        if not ch or not g:
+            return self.show_found(None, [])
+        if ch["_id"] not in [c["_id"] for c in self.found]:
+            self.note.setText("Looking for other channels…")
+            self.also.hide()
+        else:
+            self.show_found(ch, self.found)     # the same list, with the mark moved at once
+        chans, p = self.app.channels, self.app.provider
+
+        def find():
+            return core.same_show(g, chans, ch, () if g.for_channel(ch) else p.epg(ch["_id"]))
+        later(find, lambda r: self.asked == want and self.show_found(ch, r), lambda e: None)
+
+    def show_found(self, ch, found):
+        self.found = found or []
+        self.note.setVisible(ch is not None)
+        self.also.setVisible(len(self.found) > 1)
+        self.note.setText("No guide for this channel" if found is None else f"On {len(found)} channels" if len(found) > 1 else "Not on any other channel")
+        have = [self.also.item(k).data(Qt.UserRole) for k in range(self.also.count())]
+        if have != [c["_id"] for c in self.found]:
+            self.also.clear()
+            for c in self.found:
+                i = QListWidgetItem(c["name"])
+                i.setData(Qt.UserRole, c["_id"])
+                i.setToolTip(c["name"])
+                self.also.addItem(i)
+        for k, c in enumerate(self.found):
+            on = c["_id"] == ch["_id"]
+            i = self.also.item(k)
+            i.setText(("▶ " if on else "") + c["name"])
+            i.setForeground(QColor(BLUE if on else "#ffffff"))
+
+    def pick(self, i):
+        ch, now = self.app.by_id().get(i.data(Qt.UserRole)), self.playing_now()
+        if not ch or not now:
+            return
+        if ch is now:
+            return self.back()
+        if isinstance(self.page, MultiPage):
+            self.page.put(self.page.heard, ch["_id"])
+        else:
+            q = [x["id"] for x in self.page.queue]
+            item = self.app.live_item(ch)
+            self.page.play(self.page.queue if ch["_id"] in q else self.page.queue + [item], q.index(ch["_id"]) if ch["_id"] in q else len(q))
+        self.title()
 
     def give_back(self):
         """Returns the pictures to their page in the main window."""
@@ -1303,7 +1386,7 @@ class Small(QWidget):
         if page:
             self.move_to(page.layout(), page)
             if self.isVisible():
-                for k, v in (("small_x", self.x()), ("small_y", self.y()), ("small_w", self.width()), ("small_h", self.height())):
+                for k, v in (("small_x", self.x()), ("small_y", self.y()), ("small_wide", self.width()), ("small_h", self.height())):
                     self.app.store.set(k, v)
         self.hide()
 
