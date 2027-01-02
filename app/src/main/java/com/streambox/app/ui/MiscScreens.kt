@@ -319,7 +319,6 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit, onFireTv: () -> Unit)
             Switch(checked = use24h, onCheckedChange = if (Tv.on) null else ({ use24h = it; Repo.prefs.use24h = it }),
                 colors = SwitchDefaults.colors(checkedTrackColor = Pal.Red))
         }
-        SubtitlesSection()
         Header("Data")
         Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -339,6 +338,7 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit, onFireTv: () -> Unit)
             }
             BackupSection()
         }
+        SubtitlesSection()
         Header("About")
         val version = remember {
             runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"

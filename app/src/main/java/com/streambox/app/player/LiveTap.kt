@@ -33,6 +33,7 @@ private const val PACKET = 188
 private const val SYNC: Byte = 0x47
 private const val CHUNK = PACKET * 11_000 // about 2 MB
 private const val IN_MEMORY = 3 * CHUNK
+private const val SMALL = 64L * 1024
 private const val FURTHEST = 45_000L // behind the newest, and still called live
 
 /** A place in the saved stream: [time] on its own clock in ms, and where that is in the bytes. */
@@ -320,7 +321,11 @@ class LiveTap(http: OkHttpClient, private var url: String, private val dir: File
             pid = p
             val pcr = (((b[i + 6].toLong() and 0xFF) shl 25) or ((b[i + 7].toLong() and 0xFF) shl 17) or ((b[i + 8].toLong() and 0xFF) shl 9) or ((b[i + 9].toLong() and 0xFF) shl 1) or ((b[i + 10].toLong() and 0x80) shr 7)) / 90
             val d = pcr - lastPcr
-            if (lastPcr >= 0) { if (d in 0..10_000) clock += d else { clock += 40; breaks += Mark(clock, end, false); marks += Mark(clock, end, true); noted = clock } }
+            if (lastPcr >= 0) { if (d in 0..10_000) clock += d else {
+                clock += 40
+                // Just after another break there's nothing between the two to open, so it's the same one
+                if (breaks.isEmpty() || end - breaks.last().at > SMALL) { breaks += Mark(clock, end, false); marks += Mark(clock, end, true); noted = clock }
+            } }
             lastPcr = pcr
         } else if (lastPcr < 0) clock = System.currentTimeMillis() - t0
         val key = (flags and 0x40) != 0 && (pid < 0 || p == pid)

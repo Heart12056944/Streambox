@@ -5,6 +5,12 @@ on:
 permissions:
   contents: read
 jobs:
+  subtitles: # the real OpenSubtitles, with the key from the repo's secrets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env: { OPENSUBTITLES_KEY: "${{ secrets.OPENSUBTITLES_KEY }}", STREAMBOX_DATA: /tmp/sb }
+        run: python3 desktop/check_subs.py
   pc:
     strategy:
       fail-fast: false
@@ -27,7 +33,7 @@ jobs:
           echo "BUILD = ${{ github.run_number }}" > desktop/version.py
           DATA="desktop/icon.png$([ "$RUNNER_OS" = Windows ] && echo ';' || echo ':')."
           pyinstaller -y --noconsole --name Streambox --icon desktop/icon.ico --add-data "$DATA" --paths desktop \
-            --hidden-import version --exclude-module tkinter --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick desktop/app.py
+            --hidden-import version --hidden-import subs --exclude-module tkinter --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick desktop/app.py
           du -sh dist/Streambox
       - name: Installer (Windows)
         if: runner.os == 'Windows'

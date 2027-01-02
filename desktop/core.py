@@ -805,9 +805,11 @@ class Saved:
                 self.clock += step
             else:       # the channel's clock started over, and the player would wait for the old time to come round
                 self.clock += 40
-                self.noted = self.clock
-                self.marks.append((self.clock, self.end + i, True))
-                self.cuts.append((self.clock, self.end + i))
+                # Just after another cut there's nothing between the two to open, so it's the same one
+                if not self.cuts or self.end + i - self.cuts[-1][1] > 64 * 1024:
+                    self.noted = self.clock
+                    self.marks.append((self.clock, self.end + i, True))
+                    self.cuts.append((self.clock, self.end + i))
         key = bool(flags & 0x40) and pid == self.pid
         if key or self.clock - self.noted >= 500 or self.noted < 0:
             self.marks.append((self.clock, self.end + i, key))
