@@ -365,7 +365,7 @@ object Subtitles {
         catchUp.value = CatchUp(note = listOfNotNull(
             if (got > 0) "Got subtitles for $got." else null,
             if (none + bad > 0) "None were found for ${none + bad}." else null,
-            why, if (why != null && rest > 0 && got + none > 0) "The other $rest will follow by themselves." else null,
+            why, if (why != null && rest > 0 && got + none > 0) (if (rest == 1) "The last one will follow by itself." else "The other $rest will follow by themselves.") else null,
         ).joinToString(" ").ifEmpty { null })
     }
 }
