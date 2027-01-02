@@ -50,6 +50,7 @@ Movies and shows get subtitles by themselves, from [OpenSubtitles.com](https://w
 
 - **Settings > Find subtitles for movies and shows**: the language, or Off. It starts as your device's own.
 - While watching, **Subtitles & audio** turns them on or off (it remembers), moves them half a second earlier or later, and tries another version if they don't match.
+- **Downloads > Get subtitles** gets them for everything you downloaded before. If the day's limit runs out, the rest follow by themselves over the next days.
 - OpenSubtitles allows 5 downloads a day, or 20 with a free account, which you can sign in to under Settings. Each one is only downloaded once.
 - Not while casting to a Chromecast. A Fire TV with Streambox finds its own.
 

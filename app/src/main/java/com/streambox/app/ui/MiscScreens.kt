@@ -174,6 +174,19 @@ fun DownloadsScreen(onBack: () -> Unit) {
         if (list.isEmpty() && recs.isEmpty()) {
             MessageView(Icons.Filled.Download, "No downloads", if (Tv.on) "Open a movie or episode and choose Download to watch it offline." else "Open a movie or episode and tap Download to watch it offline.")
         } else {
+            val subs by Subtitles.catchUp.collectAsState()
+            val saved by Subtitles.saved.collectAsState()
+            val without = remember(list, saved, subs) { Subtitles.missing().size }
+            if (without > 0 || subs.busy || subs.note != null) Row(Modifier.padding(horizontal = 20.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (subs.busy) "Getting subtitles… ${subs.done} of ${subs.of}" else subs.note ?: if (without == 1) "1 download has no subtitles yet." else "$without downloads have no subtitles yet.",
+                    color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.weight(1f),
+                )
+                if (without > 0 && !subs.busy) {
+                    Spacer(Modifier.width(12.dp))
+                    OutlinedButton(onClick = { Subtitles.getAll(ctx) }) { Text("Get subtitles", color = Color.White) }
+                }
+            }
             LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
                 itemsIndexed(recs, key = { _, r -> r.id }) { i, r -> RecordingRow(r, Modifier.tvFocus(mem, r.id, i == 0), progress.firstOrNull { it.same("", "local", r.id) && it.pos > 0 }) }
                 itemsIndexed(list, key = { _, d -> d.id }) { i, d ->
@@ -201,7 +214,7 @@ fun DownloadsScreen(onBack: () -> Unit) {
                                 when (d.status) {
                                     "done" -> {
                                         val p = progress.firstOrNull { it.same("", "local", d.id) && it.pos > 0 }
-                                        Text("Ready · ${mb(d.total)}" + if (p != null) " · ${timeLeft(p)}" else "", color = Pal.Blue, fontSize = 13.sp)
+                                        Text("Ready · ${mb(d.total)}" + (if (remember(d.id, saved) { Subtitles.has(d) }) " · Subtitles" else "") + if (p != null) " · ${timeLeft(p)}" else "", color = Pal.Blue, fontSize = 13.sp)
                                     }
                                     "failed" -> {
                                         Text(d.error ?: "Download failed", color = Pal.Red, fontSize = 13.sp)

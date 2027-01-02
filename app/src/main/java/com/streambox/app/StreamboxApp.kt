@@ -12,6 +12,7 @@ class StreamboxApp : Application() {
         com.streambox.app.data.Updates.watch(this)
         com.streambox.app.data.Alerts.ensurePeriodic(this)
         com.streambox.app.data.Downloads.resumePending(this)
+        com.streambox.app.data.Subtitles.keepUp(this)
         // Re-check straight away so old, looser matches (e.g. NFL Lions for BC Lions) are dropped.
         if (Repo.prefs.topicsUpgraded) com.streambox.app.data.Alerts.scanNow(this)
     }

@@ -1,9 +1,20 @@
 package com.streambox.app.data
 
 import android.content.Context
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import com.streambox.app.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -28,6 +39,7 @@ import java.nio.charset.CharacterCodingException
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.abs
 
 // Subtitles from OpenSubtitles.com. The naming rules and the choice of file are kept in step with desktop/subs.py.
@@ -102,7 +114,7 @@ object Subtitles {
     val ready get() = key.isNotEmpty()
 
     /** A reason worth showing. */
-    class Trouble(message: String) : IOException(message)
+    class Trouble(message: String, val stop: Boolean = false) : IOException(message) // stop: the next one would fail the same way
 
     val languages = listOf(
         "en" to "English", "fr" to "French", "es" to "Spanish", "de" to "German", "it" to "Italian", "pt-pt" to "Portuguese", "pt-br" to "Portuguese (Brazil)",
@@ -128,7 +140,7 @@ object Subtitles {
 
     fun removeBeside(path: String) {
         val f = File(path); val start = f.name.substringBeforeLast('.') + "."
-        f.parentFile?.listFiles { _, n -> n.startsWith(start) && Regex("[a-z-]{2,5}\\.srt(\\.sync|\\.list)?").matches(n.removePrefix(start)) }?.forEach { it.delete() }
+        f.parentFile?.listFiles { _, n -> n.startsWith(start) && Regex("[a-z-]{2,5}\\.srt(\\.sync|\\.list|\\.none)?").matches(n.removePrefix(start)) }?.forEach { it.delete() }
     }
 
     private fun tidy(f: File) {
@@ -233,12 +245,13 @@ object Subtitles {
                 call("download", body = body, base = home.takeIf { t != null } ?: api, auth = t)
             }
         } catch (e: Refused) {
-            throw Trouble(when (e.code) {
+            throw Trouble(stop = true, message = when (e.code) {
                 406 -> "Today's subtitle downloads are used up" + (e.said?.t("reset_time")?.let { ". More in $it" } ?: "") + if (t == null) ". Signing in under Settings allows more." else "."
                 401, 403 -> "OpenSubtitles didn't accept this app's key"
                 else -> "OpenSubtitles returned HTTP ${e.code}"
             })
         }
+        left = r.t("remaining")?.toIntOrNull() ?: left
         val link = r.t("link") ?: throw Trouble("OpenSubtitles didn't send the file")
         val bytes = http.newCall(Request.Builder().url(link).header("User-Agent", "Streambox v${BuildConfig.VERSION_NAME}").build()).execute().use {
             if (!it.isSuccessful) throw Trouble("The subtitles couldn't be downloaded")
@@ -263,13 +276,14 @@ object Subtitles {
             val list = File(to.path + ".list") // the ones found, with the one in use first
             val kept = if (another) runCatching { json.decodeFromString<List<Long>>(list.readText()) }.getOrNull() else null
             val ids = try { kept ?: search(w, lang, video?.let { hash(it) }).map { it.id }.take(12) } catch (e: Refused) {
-                throw Trouble(if (e.code == 401 || e.code == 403) "OpenSubtitles didn't accept this app's key" else "OpenSubtitles returned HTTP ${e.code}")
+                throw Trouble(if (e.code == 401 || e.code == 403) "OpenSubtitles didn't accept this app's key" else "OpenSubtitles returned HTTP ${e.code}", stop = true)
             }
             if (ids.isEmpty()) return@withLock false
             if (another && ids.size < 2) throw Trouble("No other version was found")
             val order = if (another) ids.drop(1) + ids.first() else ids
             download(order.first(), to)
             list.writeText(json.encodeToString(order))
+            saved.value++
             true
         }
     }
@@ -294,6 +308,72 @@ object Subtitles {
     suspend fun forDownload(d: DownloadItem) {
         val lang = Repo.prefs.subsLang
         if (!ready || lang.isEmpty()) return
-        runCatching { fetch(subsFor(d.name, d.tmdb), lang, besides(d.path, lang), video = File(d.path)) }
+        runCatching { one(d, lang) }
+    }
+
+    private suspend fun one(d: DownloadItem, lang: String): Boolean {
+        val to = besides(d.path, lang)
+        val found = fetch(subsFor(d.name, d.tmdb), lang, to, video = File(d.path))
+        File(to.path + ".none").let { if (found) it.delete() else it.writeText("") }
+        return found
+    }
+
+    // ---------- Everything that was downloaded before ----------
+
+    /** Goes up each time some are saved. */
+    val saved = MutableStateFlow(0)
+    class CatchUp(val busy: Boolean = false, val done: Int = 0, val of: Int = 0, val note: String? = null)
+    val catchUp = MutableStateFlow(CatchUp())
+    /** Downloads left today, once the service has said. */
+    @Volatile private var left = Int.MAX_VALUE
+
+    fun has(d: DownloadItem) = Repo.prefs.subsLang.let { it.isNotEmpty() && besides(d.path, it).exists() }
+    fun missing(): List<DownloadItem> =
+        if (!ready || Repo.prefs.subsLang.isEmpty()) emptyList() else Repo.prefs.downloads.value.filter { it.status == "done" && !has(it) && File(it.path).exists() }
+
+    /** Gets them for every download that has none. */
+    fun getAll(ctx: Context) {
+        catchUp.value = CatchUp(busy = true, of = missing().size)
+        val req = OneTimeWorkRequestBuilder<SubtitlesWorker>().setInputData(workDataOf("asked" to true)).build()
+        WorkManager.getInstance(ctx).enqueueUniqueWork("subtitles-now", ExistingWorkPolicy.REPLACE, req)
+    }
+
+    /** Twice a day, a few more of them, as the service only allows so many. */
+    fun keepUp(ctx: Context) {
+        if (!ready) return
+        val req = PeriodicWorkRequestBuilder<SubtitlesWorker>(12, TimeUnit.HOURS).setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+        WorkManager.getInstance(ctx).enqueueUniquePeriodicWork("subtitles", ExistingPeriodicWorkPolicy.KEEP, req)
+    }
+
+    /** When it wasn't [asked] for, it leaves some of the day's downloads for what you watch, and doesn't keep asking for ones nobody has. */
+    internal suspend fun workThrough(asked: Boolean) {
+        val lang = Repo.prefs.subsLang
+        val all = missing().filter { asked || File(besides(it.path, lang).path + ".none").let { n -> !n.exists() || System.currentTimeMillis() - n.lastModified() > 14 * 86_400_000L } }
+        var got = 0; var none = 0; var bad = 0; var why: String? = null
+        for ((i, d) in all.withIndex()) {
+            if (asked) catchUp.value = CatchUp(true, i, all.size)
+            else if (left < 4) break
+            if (Repo.prefs.download(d.id) == null) continue
+            try { if (one(d, lang)) got++ else none++ } catch (e: CancellationException) { throw e } catch (e: Trouble) {
+                if (e.stop) { why = e.message; break }
+                bad++
+            } catch (e: IOException) { why = "Couldn't reach OpenSubtitles."; break }
+        }
+        left = Int.MAX_VALUE // counted afresh next time
+        if (!asked) return
+        val rest = all.size - got - none - bad
+        catchUp.value = CatchUp(note = listOfNotNull(
+            if (got > 0) "Got subtitles for $got." else null,
+            if (none + bad > 0) "None were found for ${none + bad}." else null,
+            why, if (why != null && rest > 0 && got + none > 0) "The other $rest will follow by themselves." else null,
+        ).joinToString(" ").ifEmpty { null })
+    }
+}
+
+/** Gets subtitles for downloads that have none. */
+class SubtitlesWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
+    override suspend fun doWork(): Result {
+        Subtitles.workThrough(inputData.getBoolean("asked", false))
+        return Result.success()
     }
 }
