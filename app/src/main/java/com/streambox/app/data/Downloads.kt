@@ -48,14 +48,14 @@ object Downloads {
     private const val QUEUE = "download-queue"
 
     enum class Added { NEW, ALREADY, FAILED }
-    class Request(val url: String, val name: String, val ext: String, val icon: String?)
+    class Request(val url: String, val name: String, val ext: String, val icon: String?, val tmdb: String? = null)
 
     /** The transfer running right now, so removing it can stop it at once. */
     @Volatile internal var activeId: String? = null
     @Volatile internal var activeCall: Call? = null
 
-    fun enqueue(ctx: Context, url: String, name: String, ext: String, icon: String?): Added {
-        val r = add(ctx, Request(url, name, ext, icon), System.currentTimeMillis())
+    fun enqueue(ctx: Context, url: String, name: String, ext: String, icon: String?, tmdb: String? = null): Added {
+        val r = add(ctx, Request(url, name, ext, icon, tmdb), System.currentTimeMillis())
         if (r == Added.NEW) start(ctx, ExistingWorkPolicy.APPEND_OR_REPLACE)
         return r
     }
@@ -81,7 +81,7 @@ object Downloads {
             var n = 2
             while (file.exists() || file.absolutePath in taken) file = File(dir, "${safe}_${n++}.${r.ext}")
             val id = UUID.randomUUID().toString()
-            Repo.prefs.updateDownload(id, DownloadItem(id = id, name = r.name, icon = r.icon, url = r.url, path = file.absolutePath, created = created))
+            Repo.prefs.updateDownload(id, DownloadItem(id = id, name = r.name, icon = r.icon, url = r.url, path = file.absolutePath, created = created, tmdb = r.tmdb))
             Added.NEW
         }
     } catch (e: Exception) {
@@ -101,6 +101,7 @@ object Downloads {
         d?.let {
             File(it.path).delete()
             File(it.path + ".part").delete()
+            Subtitles.removeBeside(it.path)
         }
     }
 
@@ -207,6 +208,7 @@ class DownloadWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(c
             if (!part.renameTo(out)) throw IOException("Couldn't save the file")
             val size = out.length()
             Repo.prefs.updateDownload(id) { it.copy(status = "done", done = size, total = size, error = null) }
+            Subtitles.forDownload(item)
         } catch (e: CancellationException) {
             // Stopped by Android (lost Wi-Fi, for example): back in line, keeping what's saved.
             Repo.prefs.updateDownload(id) { it.copy(status = "queued", error = null) }

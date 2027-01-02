@@ -44,6 +44,17 @@ Programs that haven't started are queued: the place switches to each one when it
 
 Inside multiscreen, the guide opens under the pictures and changes the one you're on.
 
+## Subtitles
+
+Movies and shows get subtitles by themselves, from [OpenSubtitles.com](https://www.opensubtitles.com), when they have none of their own in your language. Downloads on the phone and TV get theirs when they finish, saved beside the movie, so they work without internet.
+
+- **Settings > Find subtitles for movies and shows**: the language, or Off. It starts as your device's own.
+- While watching, **Subtitles & audio** turns them on or off (it remembers), moves them half a second earlier or later, and tries another version if they don't match.
+- OpenSubtitles allows 5 downloads a day, or 20 with a free account, which you can sign in to under Settings. Each one is only downloaded once.
+- Not while casting to a Chromecast. A Fire TV with Streambox finds its own.
+
+Building it yourself: make a free API key at opensubtitles.com (API consumers) and add it to the repo's Actions secrets as `OPENSUBTITLES_KEY`. Without it this part is off.
+
 ## On a poor connection
 
 - **Weak Wi-Fi** (Settings, off to begin with) plays live channels up to about 20 to 30 seconds behind, so short dropouts don't show. Channels your provider only sends as they happen get there little by little: the phone and TV play 5% slower for a few minutes, and the PC waits some seconds first.

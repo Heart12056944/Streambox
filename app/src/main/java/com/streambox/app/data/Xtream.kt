@@ -92,6 +92,7 @@ data class VodInfo(
     val backdrop: String?,
     val cover: String?,
     val extension: String?,
+    val tmdb: String? = null,
 )
 
 data class Episode(
@@ -115,6 +116,7 @@ data class SeriesInfo(
     val releaseDate: String?,
     val cast: String?,
     val seasons: Map<Int, List<Episode>>,
+    val tmdb: String? = null,
 )
 
 // ---------- JSON helpers (Xtream panels mix strings, numbers and nulls freely) ----------
@@ -384,6 +386,7 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
             backdrop = (info?.get("backdrop_path") as? JsonArray)?.firstOrNull().str() ?: info?.s("backdrop_path"),
             cover = info?.s("movie_image") ?: info?.s("cover_big"),
             extension = data?.s("container_extension"),
+            tmdb = info?.s("tmdb_id") ?: info?.s("tmdb") ?: data?.s("tmdb_id") ?: data?.s("tmdb"),
         )
     }
 
@@ -428,6 +431,7 @@ class XtreamClient(val profile: Profile, private val http: OkHttpClient) {
             releaseDate = info?.s("releaseDate") ?: info?.s("release_date"),
             cast = info?.s("cast"),
             seasons = seasons.mapValues { (_, list) -> list.sortedBy { it.num } },
+            tmdb = info?.s("tmdb") ?: info?.s("tmdb_id"),
         )
     }
 

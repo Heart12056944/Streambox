@@ -41,6 +41,7 @@ import com.streambox.app.data.BackupFile
 import com.streambox.app.data.Downloads
 import com.streambox.app.data.PairServer
 import com.streambox.app.data.TvLink
+import com.streambox.app.data.Subtitles
 import com.streambox.app.data.Updates
 import com.streambox.app.player.localItem
 import com.streambox.app.player.recordingItem
@@ -318,6 +319,7 @@ fun SettingsScreen(onBack: () -> Unit, onPair: () -> Unit, onFireTv: () -> Unit)
             Switch(checked = use24h, onCheckedChange = if (Tv.on) null else ({ use24h = it; Repo.prefs.use24h = it }),
                 colors = SwitchDefaults.colors(checkedTrackColor = Pal.Red))
         }
+        SubtitlesSection()
         Header("Data")
         Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -473,4 +475,65 @@ fun restoreAndRestart(ctx: android.content.Context, b: BackupFile) {
 private fun Header(text: String) {
     Text(text, color = Pal.Red, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
         modifier = Modifier.padding(start = 20.dp, top = 24.dp, bottom = 8.dp))
+}
+
+/** The language to find subtitles in, and an account for more of them a day. */
+@Composable
+private fun SubtitlesSection() {
+    var lang by remember { mutableStateOf(Repo.prefs.subsLang) }
+    var user by remember { mutableStateOf(Repo.prefs.subsUser) }
+    var choosing by remember { mutableStateOf(false) }
+    var signing by remember { mutableStateOf(false) }
+    Header("Subtitles")
+    LineRow("Find subtitles for movies and shows", if (!Subtitles.ready) "Not set up in this version yet" else if (lang.isEmpty()) "Off" else Subtitles.nameOf(lang)) { choosing = true }
+    if (lang.isNotEmpty() && Subtitles.ready) LineRow("OpenSubtitles account", user.ifEmpty { "None. 5 downloads a day, or 20 with a free account." }) { signing = true }
+    if (choosing) MenuDialog("Find subtitles in", { choosing = false }) {
+        Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState())) {
+            (listOf("" to "Off") + Subtitles.languages).forEach { (k, n) ->
+                Text(n, color = if (k == lang) Pal.Blue else Color.White, fontSize = 17.sp, modifier = Modifier.fillMaxWidth().clickable { lang = k; Repo.prefs.subsLang = k; choosing = false }.padding(12.dp))
+            }
+        }
+    }
+    if (signing) SubsAccountDialog(user) { user = Repo.prefs.subsUser; signing = false }
+}
+
+@Composable
+private fun LineRow(title: String, detail: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Text(title, color = Color.White, fontSize = 16.sp)
+        Text(detail, color = Pal.Muted, fontSize = 13.sp)
+    }
+}
+
+@Composable
+private fun SubsAccountDialog(now: String, onDone: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var user by remember { mutableStateOf(now) }
+    var word by remember { mutableStateOf("") }
+    var said by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("OpenSubtitles account") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Free at opensubtitles.com. It's kept on this device, and sent to your TV when you set that up from your phone.", color = Pal.Muted, fontSize = 13.sp)
+                OutlinedTextField(user, { user = it }, label = { Text("Username") }, singleLine = true)
+                OutlinedTextField(word, { word = it }, label = { Text("Password") }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Password))
+                said?.let { Text(it, color = Pal.Yellow, fontSize = 14.sp) }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && user.isNotBlank() && word.isNotEmpty(), onClick = {
+                busy = true; said = "Signing in…"
+                scope.launch {
+                    try { Subtitles.check(user.trim(), word); Repo.prefs.setSubsAccount(user.trim(), word); onDone() }
+                    catch (e: Subtitles.Trouble) { said = e.message } catch (e: java.io.IOException) { said = "Couldn't reach OpenSubtitles" }
+                    busy = false
+                }
+            }) { Text("Sign in", color = Pal.Red) }
+        },
+        dismissButton = { TextButton(onClick = { if (now.isNotEmpty()) Repo.prefs.setSubsAccount("", ""); onDone() }) { Text(if (now.isNotEmpty()) "Sign out" else "Cancel") } },
+    )
 }

@@ -23,6 +23,7 @@ data class BackupFile(
 private val BACKUP_KEYS = setOf(
     "profiles", "topics", "event_alerts", "progress", "live_format", "live_layout", "use_24h",
     "alerts_wifi_only", "downloads_wifi_only", "downloads_pause_watching",
+    "subs_lang", "subs_show", "subs_user", "subs_pass",
 )
 private val BACKUP_PREFIXES = listOf("fav_", "presets_", "recents_", "multi_", "own_")
 

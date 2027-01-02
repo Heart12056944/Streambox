@@ -293,6 +293,43 @@ class SmokeTest {
         } finally { main { Mini.stop() }; Repo.prefs.miniPlayer = false; Repo.prefs.liveFormat = fmt; get("/allts") }
     }
 
+    /** Subtitles found online, for streams and downloads. */
+    @Test fun k_subtitles() {
+        fun get(path: String) = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url("http://10.0.2.2:8765$path").build()).execute().use { it.body!!.string() }
+        fun <R> main(f: () -> R): R { var r: R? = null; inst.runOnMainSync { r = f() }; @Suppress("UNCHECKED_CAST") return r as R }
+        val s = com.streambox.app.data.Subtitles
+        fun f(n: String) = com.streambox.app.data.subsFor(n).let { listOf(it.title, it.year, it.season, it.episode) }
+        assertEquals(listOf("The Matrix", 1999, null, null), f("EN - The Matrix (1999) [4K]")); assertEquals(listOf("Blade Runner 2049", 2017, null, null), f("|EN| Blade Runner 2049 (2017)")); assertEquals(listOf("1917", 2019, null, null), f("1917 (2019) 1080p"))
+        assertEquals(listOf("Wonder Woman 1984", null, null, null), f("Wonder Woman 1984")); assertEquals(listOf("It: Chapter Two", null, null, null), f("It: Chapter Two")); assertEquals(listOf("Hockey Stories", null, 1, 2), f("Hockey Stories S1E2 Part 2"))
+        assertEquals(listOf("Hi\nthere", "x"), com.streambox.app.data.SubsFile.parse("1\n00:00:01,000 --> 00:00:02,500\n<i>Hi</i>\n{\\an8}there\n\n2\n00:00:03.5 --> 00:00:04.000\nx").map { it.text })
+        val api = s.api; val key = s.key
+        try {
+            s.api = "http://10.0.2.2:8765/os"; s.key = "test"; Repo.prefs.subsLang = "en"; Repo.prefs.subsShow = true; get("/oslog")
+            fun ctl() = PlayerController.active!!
+            fun line() = main { ctl().subs.text(ctl().position()) }
+            fun play(kind: String, id: String, name: String, series: String? = null) { val cl = Repo.client("t1")!!; Repo.prefs.clearProgress("t1", kind, id)
+                val i = PlayItem(kind, id, name, null, if (kind == "movie") cl.movieUrl(id, "mp4") else cl.episodeUrl(id, "mp4"), subtitle = series, seriesId = if (series != null) "50" else null)
+                home(); inst.runOnMainSync { Foreground.top!!.play("t1", listOf(i), 0) }; until("plays $name") { PlayerController.active?.let { it.current?.id == id && it.isPlaying } == true } }
+            play("movie", "100", "Hockey Movie"); until("subtitles by themselves") { "File 2, line" in line() }; assertTrue(line().contains("café")); assertEquals("[\"search languages=en tmdb_id=603 type=movie\", \"download 20\"]", get("/oslog"))
+            val n = line().substringAfter("line ").substringBefore("\n").toInt(); val p = main { ctl().position() }; assertTrue("in time: $n at $p", Math.abs(n - 1 - p / 2000.0) < 1.3); main { ctl().hideControls() }; Thread.sleep(600); assertNotNull("on the screen", d.wait(Until.findObject(By.textContains("File 2, line")), 4000)); shot("90_subtitles")
+            main { ctl().showTracks = true }; see("English · from OpenSubtitles"); tap("Later"); tap("Later"); assertEquals(1000L, main { ctl().subs.shift }); see("+1.0 s"); shot("91_sub_options"); tap("Earlier"); tap("Earlier"); tap("Wrong or out of time? Try another"); until("another") { "File 3, line" in line() }; assertEquals("[\"download 30\"]", get("/oslog"))
+            tap("Off"); assertEquals("", line()); tap("Done"); d.pressBack(); if (PlayerController.active != null) d.pressBack(); until("left") { PlayerController.active == null }
+            play("movie", "100", "Hockey Movie"); Thread.sleep(2500); assertEquals("stays off", "", line()); main { ctl().subs.choose("t1") }; until("back on") { "File 3, line" in line() }; assertEquals("kept, not downloaded again", "[]", get("/oslog"))
+            play("movie", "101", "Slow Movie"); until("none") { ctl().subs.note == "No English subtitles were found" }
+            get("/oslog"); play("movie", "102", "EN - Wizard School 1 (2001)"); until("by its name") { "File 21, line" in line() }
+            play("episode", "302", "S1 E2 · Part 2", "Hockey Stories"); until("an episode") { "File 102, line" in line() }
+            // Downloads get theirs too, matched to the very file, and need no internet to show them
+            get("/oslog"); val url = Repo.client("t1")!!.movieUrl("100", "mp4") + "?dl=1"; main { Downloads.enqueue(ctx, url, "Hockey Movie", "mp4", null, "603") }; fun item() = Repo.prefs.downloads.value.first { it.url == url }
+            d.pressBack(); if (PlayerController.active != null) d.pressBack(); until("downloaded", 60000) { item().status == "done" }; val srt = s.besides(item().path, "en"); until("with subtitles") { srt.exists() }; val log = get("/oslog"); assertTrue(log, "moviehash=" in log && "download 70" in log)
+            s.api = "http://10.0.2.2:1/gone"; home(); inst.runOnMainSync { Foreground.top!!.play("t1", listOf(localItem(item())), 0) }; until("offline") { PlayerController.active?.isPlaying == true && "File 7, line" in line() }; shot("92_sub_download"); d.pressBack(); if (PlayerController.active != null) d.pressBack()
+            main { Downloads.remove(ctx, item().id) }; assertFalse(srt.exists())
+            // The day's downloads used up, and signing in for more
+            s.api = "http://10.0.2.2:8765/os"; get("/oslog?left=0"); play("episode", "401", "S2 E1 · Part 1", "Hockey Stories"); until("used up") { ctl().subs.note?.let { "More in 07 hours" in it && "Signing in" in it } == true }
+            d.pressBack(); if (PlayerController.active != null) d.pressBack(); home(); desc("Settings")!!.click(); see("Find subtitles for movies and shows"); see("None. 5 downloads a day, or 20 with a free account."); shot("93_sub_settings"); tap("OpenSubtitles account"); val e = d.wait(Until.findObjects(By.clazz("android.widget.EditText")), 5000); e[0].text = "logan"; e[1].text = "wrong"; tap("Sign in"); see("OpenSubtitles didn't accept that username and password")
+            d.findObjects(By.clazz("android.widget.EditText"))[1].text = "right"; tap("Sign in"); until("signed in") { Repo.prefs.subsUser == "logan" }; get("/oslog"); play("episode", "401", "S2 E1 · Part 1", "Hockey Stories"); until("with an account") { "File 201, line" in line() }; assertTrue(get("/oslog").contains("signed in")); d.pressBack(); if (PlayerController.active != null) d.pressBack()
+        } finally { s.api = api; s.key = key; Repo.prefs.setSubsAccount("", ""); Repo.prefs.subsShow = true; get("/oslog") }
+    }
+
     /** Poor connections: silent, slow, and cut off halfway. */
     @Test fun k_weak_wifi() {
         fun get(path: String) = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url("http://10.0.2.2:8765$path").build()).execute().use { it.body!!.string() }

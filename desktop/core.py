@@ -240,6 +240,8 @@ class Store:
         for k, v in s.items():
             if k.startswith(("own_", "topics")):
                 self.set(k, json.loads(v))
+            elif k.startswith("subs_"):
+                self.set(k, v)
         for k, v in b.get("sets", {}).items():
             if k.startswith("fav_"):
                 self.set(k, sorted(v))

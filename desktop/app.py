@@ -12,7 +12,7 @@ if getattr(sys, "frozen", False):
     os.environ.setdefault("SSL_CERT_FILE", certifi.where())
 os.environ.setdefault("QT_MEDIA_BACKEND", "ffmpeg")
 
-from PySide6.QtCore import (QAbstractListModel, QEvent, QLockFile, QModelIndex, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer,
+from PySide6.QtCore import (QAbstractListModel, QEvent, QLocale, QLockFile, QModelIndex, QObject, QPoint, QRect, QRunnable, QSize, Qt, QThreadPool, QTimer,
                             QUrl, Signal)
 from PySide6.QtGui import QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence, QPainter, QPixmap, QShortcut
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer, QVideoSink
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QAbstractScrollArea, QApplicat
                                QSizePolicy, QSlider, QStackedWidget, QStyle, QStyledItemDelegate, QSystemTrayIcon, QVBoxLayout, QWidget)
 
 import core
+import subs
 
 try:
     from version import BUILD
@@ -388,6 +389,12 @@ class GuideGrid(QAbstractScrollArea):
 
 # ---------- Players ----------
 
+def app_language():
+    """The computer's own language, if there can be subtitles in it."""
+    here = QLocale.system().name()[:2]
+    return next((k for k, _ in subs.LANGUAGES if k[:2] == here), "en")
+
+
 FURTHEST = 45_000    # ms behind the newest, and still called live
 
 
@@ -439,6 +446,11 @@ class Screen(QWidget):
     def _frame(self, f):
         if self.video:
             self.video.videoSink().setVideoFrame(f)
+
+    def caption(self, text):
+        """Words over the bottom of the picture."""
+        if self.video and self.video.videoSink().subtitleText() != text:
+            self.video.videoSink().setSubtitleText(text)
 
     def show_video(self):
         self.video = QVideoWidget(self)
@@ -722,6 +734,9 @@ class PlayerPage(QWidget):
         self.heart = button("♡", self.fav)
         self.multi = button("Multiscreen", lambda: app.pick_multi(self.item["ch"]))
         self.tracks = button("Audio && subtitles", self.track_menu)
+        self.subs, self.subs_on, self.subs_note, self.subs_for = None, False, "", None     # found online, for movies and episodes
+        self.words = QTimer(self, interval=100)
+        self.words.timeout.connect(lambda: self.screen.caption(self.subs.at(self.screen.player.position()) if self.subs and self.subs_on else ""))
         self.full = button("Full screen", app.toggle_full)
         self.vol = QSlider(Qt.Horizontal)
         self.vol.setRange(0, 100)
@@ -768,6 +783,7 @@ class PlayerPage(QWidget):
             self.before = self.item
         self.queue, self.at = queue, at
         i = self.item
+        self.drop_subs()
         self.screen.open(i, self.app.store.progress(i["kind"], i["id"]) if i["kind"] != "live" else 0)
         if i["kind"] == "live":
             pid = self.app.provider.p["id"]
@@ -827,6 +843,101 @@ class PlayerPage(QWidget):
         r = next((r for r in self.app.recorder.all() if r["status"] == "recording" and r["pid"] == pid and r["stream"] == self.item["id"]), None)
         self.app.recorder.stop(r["id"]) if r else self.app.ask_record(self.item["ch"])
 
+    # ----- Subtitles found online: drawn by the app, so their timing can be moved -----
+
+    def drop_subs(self):
+        self.words.stop()
+        self.subs, self.subs_on, self.subs_note, self.subs_for = None, False, "", None
+        self.screen.caption("")
+
+    @property
+    def subs_lang(self):
+        return self.app.store.get("subs_lang", app_language())
+
+    def look_subs(self):
+        """Once a movie has opened and it's known whether it has its own."""
+        i, p, lang = self.item, self.screen.player, self.subs_lang
+        if not i or i["kind"] not in ("movie", "series") or self.subs_for == i["id"] or not p.hasVideo():
+            return
+        self.subs_for = i["id"]
+        show = self.app.store.get("subs_show", True)
+        own = next((k for k, t in enumerate(p.subtitleTracks()) if lang and isinstance(t.value(t.Key.Language), QLocale.Language) and QLocale(t.value(t.Key.Language)).name()[:2] == lang[:2]), -1)
+        p.setActiveSubtitleTrack(own if show else -1)
+        if not lang or own >= 0:
+            return
+        if subs.where(self.app.provider.p["id"], i["kind"], i["id"], lang).exists():
+            self.use_subs(show)
+        elif show:
+            self.find_subs()
+
+    def use_subs(self, show=True):
+        f = subs.File(subs.where(self.app.provider.p["id"], self.item["kind"], self.item["id"], self.subs_lang))
+        self.subs, self.subs_note = f, ""
+        if show:
+            self.subs_on = True
+            self.screen.player.setActiveSubtitleTrack(-1)
+            self.words.start()
+
+    def find_subs(self, another=False):
+        i, pv, lang = self.item, self.app.provider, self.subs_lang
+        to, who = subs.where(pv.p["id"], i["kind"], i["id"], lang), (self.app.store.get("subs_user", ""), self.app.store.get("subs_pass", ""))
+        self.subs_note = "Looking for subtitles…"
+
+        def find():
+            try:
+                if i["kind"] == "movie":
+                    r = pv.call("get_vod_info", vod_id=i["id"]) or {}
+                    info, more = r.get("info") or {}, r.get("movie_data") or {}
+                    w = subs.about(i["name"], info.get("tmdb_id") or info.get("tmdb") or more.get("tmdb_id") or more.get("tmdb"))
+                    y = str(info.get("releasedate") or info.get("release_date") or "")[:4]
+                    w["year"] = w["year"] or (int(y) if y.isdigit() else None)
+                else:
+                    w = subs.about(i["sub"], i.get("tmdb"), i.get("season"), i.get("episode"))
+            except (OSError, ValueError, AttributeError):
+                w = subs.about(i["name"])
+            if i["kind"] == "series" and w["episode"] is None:
+                return False
+            return subs.fetch(w, lang, to, another, who)
+
+        def good(ok):
+            if self.item is i:
+                self.use_subs() if ok else setattr(self, "subs_note", f"No {subs.name_of(lang)} subtitles were found")
+
+        def bad(e):
+            if self.item is i:
+                self.subs_note = str(e) if isinstance(e, subs.Trouble) else "Couldn't reach OpenSubtitles"
+        later(find, good, bad)
+
+    def choose_subs(self):
+        self.app.store.set("subs_show", True)
+        self.use_subs() if self.subs else self.find_subs()
+
+    def own_subs(self, k):
+        """Off, or some in the movie itself."""
+        self.app.store.set("subs_show", k >= 0)
+        self.subs_on = False
+        self.screen.caption("")
+        self.screen.player.setActiveSubtitleTrack(k)
+
+    def subs_menu(self, m):
+        i = self.item
+        if not i or i["kind"] not in ("movie", "series"):
+            return
+        if not self.subs_lang:
+            return m.addAction("Choose a language under Settings to have subtitles found").setEnabled(False)
+        a = m.addAction(f"{subs.name_of(self.subs_lang)}, " + ("from OpenSubtitles" if self.subs else "find online"))
+        a.setCheckable(True)
+        a.setChecked(self.subs_on)
+        a.triggered.connect(lambda *_: self.choose_subs())
+        if self.subs_note:
+            m.addAction(self.subs_note).setEnabled(False)
+        if self.subs_on:
+            t = self.subs.shift / 1000
+            m.addSection(f"Timing {t:+.1f} s" if t else "Timing")
+            m.addAction("Show them 0.5 s earlier").triggered.connect(lambda *_: self.subs.later(-500))
+            m.addAction("Show them 0.5 s later").triggered.connect(lambda *_: self.subs.later(500))
+            m.addAction("Wrong or out of time? Try another").triggered.connect(lambda *_: self.find_subs(True))
+
     def track_menu(self):
         m, p = QMenu(self), self.screen.player
 
@@ -835,7 +946,7 @@ class PlayerPage(QWidget):
             if off:
                 a = m.addAction(off)
                 a.setCheckable(True)
-                a.setChecked(active < 0)
+                a.setChecked(active == -1)
                 a.triggered.connect(lambda *_: choose(-1))
             for k, t in enumerate(tracks):
                 a = m.addAction(t.stringValue(t.Key.Language) or t.stringValue(t.Key.Title) or f"Track {k + 1}")
@@ -843,7 +954,8 @@ class PlayerPage(QWidget):
                 a.setChecked(k == active)
                 a.triggered.connect(lambda *_, k=k: choose(k))
         add("Audio", p.audioTracks(), p.activeAudioTrack(), p.setActiveAudioTrack)
-        add("Subtitles", p.subtitleTracks(), p.activeSubtitleTrack(), p.setActiveSubtitleTrack, "Off")
+        add("Subtitles", p.subtitleTracks(), -2 if self.subs_on else p.activeSubtitleTrack(), self.own_subs, "Off")
+        self.subs_menu(m)
         m.exec(self.tracks.mapToGlobal(QPoint(0, -m.sizeHint().height())))
 
     def remember(self):
@@ -854,6 +966,7 @@ class PlayerPage(QWidget):
     def close(self):
         self.remember()
         self.tick.stop()
+        self.drop_subs()
         self.screen.stop()
         self.queue = []
 
@@ -862,6 +975,8 @@ class PlayerPage(QWidget):
         if not i:
             return
         live = i["kind"] == "live"
+        if p.playbackState() == QMediaPlayer.PlayingState:
+            self.look_subs()
         self.name.setText(i["name"])
         for w in (self.up, self.down, self.rec, self.multi):
             w.setVisible(live)
@@ -2184,7 +2299,7 @@ class App(QMainWindow):
                 info, by = (r or {}).get("info") or {}, (r or {}).get("episodes") or {}
                 plot.setText(str(info.get("plot") or ""))
                 seasons = by.items() if isinstance(by, dict) else enumerate(by, 1)
-                queue = [{"kind": "series", "id": str(e["id"]), "name": f"S{s} E{e.get('episode_num')} · {e.get('title') or ''}", "sub": x["name"],
+                queue = [{"kind": "series", "id": str(e["id"]), "name": f"S{s} E{e.get('episode_num')} · {e.get('title') or ''}", "sub": info.get("name") or x["name"], "season": int(s) if str(s).isdigit() else None, "episode": int(e["episode_num"]) if str(e.get("episode_num")).isdigit() else None, "tmdb": info.get("tmdb") or info.get("tmdb_id"),
                           "url": pv.url("series", e["id"], e.get("container_extension") or "mp4")} for s, es in seasons for e in es]
                 eps.put([Row(q["name"], f"Resume from {span(self.store.progress('series', q['id']))}" if self.store.progress("series", q["id"]) else "", k, x.get("cover")) for k, q in enumerate(queue)])
                 eps.picked.connect(lambda k: self.play_file(queue, k))
@@ -2442,6 +2557,20 @@ class App(QMainWindow):
         weak.setChecked(self.store.get("weak_wifi", False))
         weak.toggled.connect(lambda v: self.store.set("weak_wifi", v))
         lay.addWidget(weak)
+        row = QWidget()
+        r = QHBoxLayout(row)
+        r.setContentsMargins(0, 0, 0, 0)
+        r.addWidget(label("Find subtitles for movies and shows" if subs.KEY else "Subtitles aren't set up in this version yet"))
+        pick = QComboBox()
+        for k, n in [("", "Off")] + subs.LANGUAGES:
+            pick.addItem(n, k)
+        pick.setCurrentIndex(max(0, pick.findData(self.store.get("subs_lang", app_language()))))
+        pick.currentIndexChanged.connect(lambda k: self.store.set("subs_lang", pick.itemData(k)))
+        r.addWidget(pick)
+        user = self.store.get("subs_user", "")
+        r.addWidget(button(f"Signed in as {user}. Sign out" if user else "Sign in to OpenSubtitles", self.subs_account))
+        r.addStretch(1)
+        lay.addWidget(row)
         lay.addWidget(label("On the phone: Settings > Save backup, then copy the file here. It brings your logins, favourites, categories and alerts.", "muted"))
         lay.addWidget(button("Reload channels and guide", lambda: self.provider and (self.providers.clear(), self.use(self.provider.p), self.load_guide(True))), 0, Qt.AlignLeft)
         auto = QCheckBox("Update automatically")
@@ -2450,6 +2579,34 @@ class App(QMainWindow):
         lay.addWidget(auto)
         lay.addWidget(label(f"Version 1.0.{BUILD}\n\nKeys while watching: Space pause · F full screen · Page Up/Down channel · Backspace last channel · R record · arrows volume and skip · Ctrl+F search", "muted"))
         lay.addStretch(1)
+
+    def subs_account(self):
+        if self.store.get("subs_user", ""):
+            self.store.set("subs_user", "")
+            self.store.set("subs_pass", "")
+            return self.fill_settings()
+        d = QDialog(self)
+        d.setWindowTitle("OpenSubtitles account")
+        f = QFormLayout(d)
+        f.addRow(label("A free account at opensubtitles.com allows 20 downloads a day instead of 5.", "muted"))
+        user, word, said = QLineEdit(), QLineEdit(), label("", "muted")
+        word.setEchoMode(QLineEdit.Password)
+        f.addRow("Username", user)
+        f.addRow("Password", word)
+        f.addRow(said)
+
+        def go():
+            said.setText("Signing in…")
+
+            def good(_):
+                self.store.set("subs_user", user.text().strip())
+                self.store.set("subs_pass", word.text())
+                d.accept()
+                self.fill_settings()
+            later(lambda: subs.check(user.text().strip(), word.text()), good, lambda e: said.setText(str(e) if isinstance(e, subs.Trouble) else "Couldn't reach OpenSubtitles"))
+        f.addRow(button("Sign in", go, "red"))
+        self.subs_dialog = (d, user, word, said, go)
+        d.open()
 
     def remove_profile(self, p):
         if QMessageBox.question(self, "Remove", f"Remove {p['name']}?") == QMessageBox.Yes:

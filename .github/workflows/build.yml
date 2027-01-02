@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       BUILD_NUMBER: ${{ github.run_number }}
+      OPENSUBTITLES_KEY: ${{ secrets.OPENSUBTITLES_KEY }} # finds subtitles; without it that part is off
     steps:
       - uses: actions/checkout@v4
 
@@ -70,12 +71,15 @@ jobs:
           sudo apt-get install -yq xvfb libegl1 libgl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-randr0 libxcb-render-util0 libxcb-image0 libpulse0 libpulse-mainloop-glib0 libdbus-1-3 libnss3 >/dev/null
       - name: Package
         shell: bash
+        env:
+          OPENSUBTITLES_KEY: ${{ secrets.OPENSUBTITLES_KEY }}
         run: |
           pip install -q PySide6-Essentials==6.8.3 PySide6-Addons==6.8.3 pyinstaller certifi
           echo "BUILD = ${{ github.run_number }}" > desktop/version.py
+          python -c "import os; print('SUBS_KEY = %r' % os.environ.get('OPENSUBTITLES_KEY', '').strip())" >> desktop/version.py
           DATA="desktop/icon.png$([ "$RUNNER_OS" = Windows ] && echo ';' || echo ':')."
           pyinstaller -y --noconsole --name Streambox --icon desktop/icon.ico --add-data "$DATA" --paths desktop \
-            --hidden-import version --exclude-module tkinter --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick desktop/app.py
+            --hidden-import version --hidden-import subs --exclude-module tkinter --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQml --exclude-module PySide6.QtQuick desktop/app.py
           du -sh dist/Streambox
       - name: Installer (Windows)
         if: runner.os == 'Windows'

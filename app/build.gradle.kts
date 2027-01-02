@@ -18,6 +18,9 @@ android {
         versionCode = build
         versionName = "1.0.$build"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Subtitles: OpenSubtitles.com knows the app by this. From the repo's Actions secrets.
+        val subsKey = System.getenv("OPENSUBTITLES_KEY").orEmpty().filter { it.isLetterOrDigit() || it in "-_" }
+        buildConfigField("String", "SUBS_KEY", "\"$subsKey\"")
     }
 
     // GitHub builds sign with your key from the repo's Actions secrets, so every version
@@ -57,6 +60,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

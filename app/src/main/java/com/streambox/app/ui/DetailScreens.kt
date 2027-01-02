@@ -149,7 +149,7 @@ fun MovieDetailScreen(pid: String, id: String, onBack: () -> Unit) {
                 OutlinedButton(
                     onClick = {
                         askNotifications()
-                        toastAdded(ctx, Downloads.enqueue(ctx, url, m.name, ext, info?.cover ?: m.icon))
+                        toastAdded(ctx, Downloads.enqueue(ctx, url, m.name, ext, info?.cover ?: m.icon, info?.tmdb))
                     },
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.height(54.dp),
@@ -213,7 +213,7 @@ fun SeriesDetailScreen(pid: String, id: String, onBack: () -> Unit) {
         }
         fun request(e: Episode) = Downloads.Request(
             client.episodeUrl(e.id, e.extension),
-            "${info.name.ifBlank { item?.name ?: "" }} S${e.season}E${e.num} ${e.title}".trim(), e.extension, e.image ?: info.cover,
+            "${info.name.ifBlank { item?.name ?: "" }} S${e.season}E${e.num} ${e.title}".trim(), e.extension, e.image ?: info.cover, info.tmdb,
         )
         if (confirmSeason) {
             AlertDialog(

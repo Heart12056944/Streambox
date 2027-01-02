@@ -147,6 +147,8 @@ class PlayerController(
 
     /** Live channels go through this, so they can be paused and rewound. */
     val live = LiveShift(player, onFail = { code -> buffering = false; showPlaying(false); error = code?.let { httpProblem(it) } ?: NO_CONNECTION }, onDirect = { playDirect(it) })
+    /** Found online, for movies and episodes. */
+    val subs = PlayerSubs(this, scope)
     val canShift get() = isLive && !casting && live.on
 
     fun nudge(ms: Long) {
@@ -339,6 +341,7 @@ class PlayerController(
         if (casting) {
             player.stop()
             live.close()
+            subs.load(item, pid)
             if (CastManager.onStreamboxTv) CastManager.loadOnTv(keyOf(item), pid, items, index, start)
             else CastManager.load(keyOf(item), castUrl(item.kind, item.url), item.name, item.subtitle, item.icon, item.kind == "live", start)
             return
@@ -347,6 +350,7 @@ class PlayerController(
         calls.hangUp()
         live.close()
         if (item.kind == "live") live.play(item.url) else playDirect(item.url, start)
+        subs.load(item, pid)
     }
 
     /** Straight from the provider: everything but live channels, and live ones in a form that can't be saved. */
@@ -641,6 +645,8 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
             update = { it.resizeMode = resize },
             modifier = Modifier.fillMaxSize(),
         )
+
+        SubsOver(c)
 
         if (!inPip) {
             // Touch layer: tap toggles controls, double-tap seeks, swipe up/down changes channel.
@@ -974,12 +980,14 @@ private fun TracksDialog(c: PlayerController, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Subtitles", color = Pal.Muted, fontWeight = FontWeight.SemiBold)
-                TrackOption("Off", textOff || text.none { it.isSelected }) {
+                TrackOption("Off", !c.subs.on && (textOff || text.none { it.isSelected })) {
+                    c.subs.turnOff(false)
                     c.player.trackSelectionParameters = params().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                 }
                 text.forEach { g ->
                     for (i in 0 until g.length) {
-                        TrackOption(trackLabel(g.getTrackFormat(i), i), !textOff && g.isTrackSelected(i)) {
+                        TrackOption(trackLabel(g.getTrackFormat(i), i), !textOff && !c.subs.on && g.isTrackSelected(i)) {
+                            c.subs.turnOff(true)
                             c.player.trackSelectionParameters = params()
                                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                                 .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, i))
@@ -987,7 +995,8 @@ private fun TracksDialog(c: PlayerController, onDismiss: () -> Unit) {
                         }
                     }
                 }
-                if (text.isEmpty()) Text("No subtitles in this stream.", color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
+                SubsOptions(c)
+                if (text.isEmpty() && !c.subs.fits) Text("No subtitles in this stream.", color = Pal.Muted, fontSize = 14.sp, modifier = Modifier.padding(vertical = 6.dp))
 
                 Spacer(Modifier.height(16.dp))
                 Text("Audio", color = Pal.Muted, fontWeight = FontWeight.SemiBold)
@@ -1007,7 +1016,7 @@ private fun TracksDialog(c: PlayerController, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun TrackOption(label: String, selected: Boolean, onClick: () -> Unit) {
+internal fun TrackOption(label: String, selected: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,

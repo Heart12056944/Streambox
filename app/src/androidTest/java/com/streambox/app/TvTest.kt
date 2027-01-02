@@ -325,6 +325,19 @@ class TvTest {
         soon("7", "Third", 6); see("Third is about to start"); until("switched with no answer", 15000) { c.screens[0].channel?.id == "7" }; gone("Third is about"); Thread.sleep(800); assertNotNull("remote has something to be on", focus()); until("plays", 15000) { c.screens.all { it.player?.isPlayingNow() == true } }
         key(BACK); until("left", 6000) { MultiActivity.active == null }; Repo.prefs.liveLayout = "list"
     }
+    /** Subtitles found online, and the remote reaching their options. */
+    @Test fun k_subtitles() {
+        val s = com.streambox.app.data.Subtitles; val api = s.api; val k = s.key
+        try {
+            s.api = "http://10.0.2.2:8765/os"; s.key = "test"; Repo.prefs.subsLang = "en"; Repo.prefs.subsShow = true; http("http://10.0.2.2:8765/oslog"); Repo.prefs.clearProgress("t1", "movie", "100")
+            home(); main { Foreground.top!!.play("t1", listOf(PlayItem("movie", "100", "Hockey Movie", null, Repo.client("t1")!!.movieUrl("100", "mp4"))), 0) }; until("plays") { PlayerController.active?.isPlaying == true }; val c = PlayerController.active!!
+            fun line(): String { var r = ""; main { r = c.subs.text(c.position()) }; return r }
+            until("subtitles by themselves") { "File 2, line" in line() }; main { c.hideControls() }; Thread.sleep(800); shot("t88_subtitles")
+            main { c.showTracks = true }; until("options") { find("English · from OpenSubtitles") != null }; go("Later"); key(OK, 1, 600); until("half a second") { c.subs.shift == 500L }; shot("t89_sub_options"); go("Off"); key(OK, 1, 600); until("off") { line() == "" }; key(BACK, 1, 800); key(BACK, 2, 800)
+        } finally { s.api = api; s.key = k; Repo.prefs.subsShow = true }
+        home(); ok("Settings"); go("Find subtitles for movies and shows"); shot("t90_sub_settings"); key(BACK)
+    }
+
     /** Beside the small picture: every other channel with the same game on. */
     @Test fun k_same_game() {
         fun g(t: String) = com.streambox.app.data.gameIn(t)!!

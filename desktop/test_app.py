@@ -139,6 +139,25 @@ S.also.itemClicked.emit(row(game[0])); until("switched", lambda: w.player.item["
 S.also.itemClicked.emit(row(game[0])); assert not S.isVisible() and w.pages.currentWidget() is w.player; w.close_player()
 M.show_places([]); w.open_multi(core.put_place(core.put_place([], 0, "22"), 1, next(c for c in "12345678" if c not in game))); until("two", lambda: len(M.screens) == 2 and all(z.playing for z in M.screens)); M.hear(0); w.escape(); until("for the one you hear", lambda: listed() == game); S.also.itemClicked.emit(row(game[1])); until("that place switched", lambda: M.places[0]["ch"] == game[1] and all(z.playing for z in M.screens)); assert len(M.places) == 2 and S.isVisible(); w.show_player(M)
 w.escape(); w.close_player(); until("all hung up", lambda: get("/conns")[0] == 0); assert not S.isVisible() and not M.places; w.store.set("small", False)
+# ----- subtitles found online -----
+import subs
+subs.API, subs.KEY = BASE + "/os", "test"; cap = lambda: s.video.videoSink().subtitleText() if s.video else ""
+def ab(n, **k): a = subs.about(n, **k); return a["title"], a["year"]
+assert ab("EN - The Matrix (1999) [4K]") == ("The Matrix", 1999) and ab("|EN| Blade Runner 2049 (2017)") == ("Blade Runner 2049", 2017) and ab("1917 (2019) 1080p") == ("1917", 2019) and ab("Wonder Woman 1984") == ("Wonder Woman 1984", None) and ab("Dune - 2021") == ("Dune", 2021) and ab("It: Chapter Two") == ("It: Chapter Two", None)
+assert subs.parse("1\n00:00:01,000 --> 00:00:02,500\n<i>Hi</i>\n{\\an8}there\n\n2\n00:00:03.5 --> 00:00:04.000\nx") == [(1000, 2500, "Hi\nthere"), (3500, 4000, "x")]
+film = lambda i, n: w.play_file([{"kind": "movie", "id": i, "name": n, "url": w.provider.url("movie", i, "mp4")}], 0)
+w.store.save_progress("movie", "100", 0, 0); get("/oslog"); film("100", "Hockey Movie"); until("subtitles by themselves", lambda: "File 2, line" in cap()); assert "caf\u00e9" in cap(); P = w.player
+log = get("/oslog"); assert log == ["search languages=en tmdb_id=603 type=movie", "download 20"], log
+n = int(cap().split("line ")[1].split("\n")[0]); assert abs(n - 1 - s.player.position() / 2000) < 1.2; shot("60_subtitles"); b4 = lit(s)
+P.subs.later(4000); QTest.qWait(300); until("four seconds later", lambda: "line" in cap() and abs(int(cap().split("line ")[1].split("\n")[0]) - 1 - (s.player.position() - 4000) / 2000) < 1.2); P.subs.later(-4000)
+P.find_subs(True); until("another", lambda: "File 3, line" in cap()); assert get("/oslog") == ["download 30"]
+P.own_subs(-1); QTest.qWait(400); assert cap() == ""; w.close_player(); film("100", "Hockey Movie"); until("plays", lambda: s.playing and P.subs); QTest.qWait(1500); assert cap() == "" and not P.subs_on; P.choose_subs(); until("back on", lambda: "File 3, line" in cap()); assert get("/oslog") == []
+z = w.store.get("small", True); w.store.set("small", True); w.escape(); until("small", lambda: w.small.page); until("there too", lambda: "File 3, line" in cap()); w.close_player(); w.store.set("small", z)
+film("101", "Slow Movie"); until("none", lambda: P.subs_note == "No English subtitles were found"); assert cap() == ""; film("102", "EN - Wizard School 1 (2001)"); until("by its name", lambda: "File 21, line" in cap()); assert "query=wizard school 1" in get("/oslog?left=0")[-2]
+ep = w.provider.call("get_series_info", series_id=50); w.play_file([{"kind": "series", "id": "301", "name": "S1 E1 · Part 1", "sub": "Hockey Stories", "season": 1, "episode": 1, "tmdb": ep["info"]["tmdb"], "url": w.provider.url("series", "301", "mp4")}], 0); until("used up", lambda: "used up. More in 07 hours" in P.subs_note and "Signing in" in P.subs_note)
+w.go("settings"); w.subs_account(); D = w.subs_dialog; D[1].setText("logan"); D[2].setText("wrong"); D[4](); until("no", lambda: "didn't accept" in D[3].text()); shot("61_account"); D[2].setText("right"); D[4](); until("signed in", lambda: w.store.get("subs_user") == "logan"); shot("62_settings")
+w.play_file([{"kind": "series", "id": "301", "name": "S1 E1 · Part 1", "sub": "Hockey Stories", "season": 1, "episode": 1, "tmdb": "777", "url": w.provider.url("series", "301", "mp4")}], 0); until("with an account", lambda: "File 101, line" in cap()); assert get("/oslog")[-1] == "download 1010 signed in"; w.close_player()
+
 # ----- poor connections -----
 w.go("live"); weak = lambda x: get("/weak?" + x); weak("stall=0&kbps=0&var=0&nohls=0"); get("/connsreset"); size = lambda: s.sink.videoFrame().width()
 def moved(secs):

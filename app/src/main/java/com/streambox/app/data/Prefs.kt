@@ -64,6 +64,7 @@ data class DownloadItem(
     val total: Long = 0,          // 0 = unknown
     val error: String? = null,
     val created: Long = System.currentTimeMillis(),
+    val tmdb: String? = null,     // finds the right subtitles
 )
 
 /** Everything the app keeps on the device. All of it is private to the app. */
@@ -418,6 +419,21 @@ class Prefs(context: Context) {
     var weakWifi: Boolean
         get() = sp.getBoolean("weak_wifi", false)
         set(v) = sp.edit().putBoolean("weak_wifi", v).apply()
+
+    // ---------- Subtitles ----------
+
+    /** The language to find subtitles in, or "" for none. */
+    var subsLang: String
+        get() = sp.getString("subs_lang", null) ?: Subtitles.deviceLanguage()
+        set(v) = sp.edit().putString("subs_lang", v).apply()
+    /** Whether they're on, as last chosen while watching. */
+    var subsShow: Boolean
+        get() = sp.getBoolean("subs_show", true)
+        set(v) = sp.edit().putBoolean("subs_show", v).apply()
+    /** An OpenSubtitles account, which allows more downloads a day. */
+    val subsUser: String get() = sp.getString("subs_user", "") ?: ""
+    val subsPass: String get() = sp.getString("subs_pass", "") ?: ""
+    fun setSubsAccount(user: String, word: String) = sp.edit().putString("subs_user", user).putString("subs_pass", word).apply()
 
     // ---------- Updates ----------
 
